@@ -1,0 +1,270 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>Desert Solstice Live — Pacing &amp; Record Watch</title>
+  <link rel="stylesheet" href="css/style.css?v=1">
+  <script src="lib/plotly.min.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand-wrap">
+      <div class="brand-title">Desert Solstice Live · Pacing &amp; Record Watch</div>
+      <div class="brand-sub">
+        Aravaipa Running 400m Track ·
+        <a href="https://live.aravaiparunning.com/#/desert_solstice-2026" target="_blank" rel="noopener">Official Timing Feed ↗</a>
+      </div>
+    </div>
+
+    <div class="status-cluster">
+      <span id="liveBadge" class="status-pill status-idle" title="Live WebSocket + GitHub Snapshot Sync status">
+        <span class="dot"></span>
+        <span id="liveBadgeText">Initializing…</span>
+      </span>
+      <span id="countdownBadge" class="countdown-pill" hidden></span>
+      <button type="button" id="btnRefreshNow" class="btn-ghost" title="Fetch latest live snapshot immediately">↻ Sync</button>
+      <button type="button" id="btnBroadcast" class="btn-ghost" title="Toggle full-width broadcast view (hides picker sidebar)">⛶ Broadcast View</button>
+      <button type="button" id="btnSettings" class="btn-ghost" title="Live feed &amp; proxy settings">⚙</button>
+    </div>
+  </header>
+
+  <section class="control-deck" aria-label="Race &amp; target controls">
+    <div class="deck-row">
+      <div class="control-group">
+        <label for="editionSelect">Edition</label>
+        <select id="editionSelect"></select>
+      </div>
+
+      <div class="control-group">
+        <span class="ctrl-label">Race Mode</span>
+        <div class="seg-group" role="group" aria-label="Race discipline mode">
+          <button type="button" id="mode24h" class="seg-btn active" data-mode="24h">24-Hour</button>
+          <button type="button" id="mode100mi" class="seg-btn" data-mode="100mi">100-Mile</button>
+        </div>
+      </div>
+
+      <div class="control-group target-group" id="targetControlGroup">
+        <label for="targetInput" id="targetInputLabel">Target Finish (mi)</label>
+        <div class="target-inputs">
+          <input type="text" id="targetInput" value="160.0" inputmode="decimal" aria-label="Target finish value">
+          <input type="range" id="targetSlider" min="100" max="205" step="0.5" value="160" aria-label="Target finish slider">
+          <span id="targetReadout" class="mono-readout">257.5 km · 9:00/mi</span>
+        </div>
+        <div id="targetPresets" class="chip-row compact"></div>
+      </div>
+
+      <div class="control-group scrub-group">
+        <label for="scrubSlider">Race Clock / Replay</label>
+        <div class="scrub-inputs">
+          <input type="range" id="scrubSlider" min="0.5" max="24.0" step="0.25" value="24.0" aria-label="Replay hour scrubber">
+          <span id="scrubReadout" class="mono-readout">LIVE / 24.0h</span>
+          <button type="button" id="btnPlayReplay" class="btn-small" title="Animate race progression">▶ Play</button>
+          <button type="button" id="btnSnapLive" class="btn-small" title="Jump to full / live data">LIVE</button>
+        </div>
+        <label class="inline-check" id="wrapNormalizeOwn">
+          <input type="checkbox" id="chkNormalizeOwn">
+          <span>Normalize finished DS runners to own result</span>
+        </label>
+      </div>
+    </div>
+
+    <div class="preset-bar">
+      <span class="preset-label">Commentary Presets:</span>
+      <div id="storyPresets" class="chip-row"></div>
+    </div>
+  </section>
+
+  <div id="preRaceBanner" class="prerace-banner" hidden>
+    <div class="prerace-msg">
+      <strong>Desert Solstice 2026 starts Sat Dec 19, 8:00 AM MST (15:00 UTC)</strong> — 23 entrants registered.
+      Live crossings stream in automatically at gun time via ActionCable WebSocket + 5-minute snapshot sync.
+      Meanwhile, click <em>Plot PB</em> on any 2026 athlete below or preview mid-race telemetry:
+    </div>
+    <div class="prerace-actions">
+      <button type="button" id="btnSim2025" class="btn-accent">Simulate Mid-Race (DS 2025 @ 14.5h)</button>
+      <button type="button" id="btnSim2021" class="btn-ghost">Simulate Coury AR (DS 2021 @ 16.0h)</button>
+      <button type="button" id="btnShow2026PBs" class="btn-ghost">Load 2026 Contenders' PBs</button>
+    </div>
+  </div>
+
+  <div class="workspace" id="workspace">
+    <aside class="sidebar" id="sidebar" aria-label="Athlete and benchmark selectors">
+      <section class="picker-panel">
+        <div class="panel-head">
+          <h2>Desert Solstice Field <span id="dsCountBadge" class="count-badge">0</span></h2>
+          <div class="mini-actions">
+            <button type="button" id="btnTop5DS" class="btn-text">Top 5</button>
+            <button type="button" id="btnClearDS" class="btn-text">Clear</button>
+          </div>
+        </div>
+        <div class="filter-row">
+          <input type="search" id="dsSearch" placeholder="Filter DS athletes, bib, country…" aria-label="Filter Desert Solstice field">
+          <div class="seg-mini" role="group" aria-label="DS Sex filter">
+            <button type="button" class="ds-sex-btn active" data-sex="all">All</button>
+            <button type="button" class="ds-sex-btn" data-sex="M">M</button>
+            <button type="button" class="ds-sex-btn" data-sex="F">F</button>
+          </div>
+        </div>
+        <div id="dsList" class="picker-list"></div>
+      </section>
+
+      <section class="picker-panel">
+        <div class="panel-head">
+          <h2>Historical Benchmarks <span id="benchCountBadge" class="count-badge">0</span></h2>
+          <div class="mini-actions">
+            <button type="button" id="btnClearBench" class="btn-text">Clear</button>
+          </div>
+        </div>
+        <div class="filter-row">
+          <input type="search" id="benchSearch" placeholder="Search Sorokin, Herron, Coury, IRL…" aria-label="Search historical benchmarks">
+          <div class="seg-mini" role="group" aria-label="Benchmark Sex filter">
+            <button type="button" class="bench-sex-btn active" data-sex="all">All</button>
+            <button type="button" class="bench-sex-btn" data-sex="M">M</button>
+            <button type="button" class="bench-sex-btn" data-sex="F">F</button>
+          </div>
+        </div>
+        <div id="benchCategoryChips" class="chip-row compact">
+          <button type="button" class="cat-chip active" data-cat="all">All</button>
+          <button type="button" class="cat-chip" data-cat="world_record">World Rec</button>
+          <button type="button" class="cat-chip" data-cat="national_record">Nat'l Rec</button>
+          <button type="button" class="cat-chip" data-cat="desert_solstice">Desert Solstice</button>
+          <button type="button" class="cat-chip" data-cat="negative_split">Neg / Even</button>
+          <button type="button" class="cat-chip" data-cat="ds2026_entrant_pb">2026 PBs</button>
+        </div>
+        <div id="benchList" class="picker-list"></div>
+      </section>
+    </aside>
+
+    <main class="stage">
+      <div id="activeChipsBar" class="active-chips-bar"></div>
+      <div id="kpiStrip" class="kpi-strip"></div>
+
+      <div class="tabs-shell">
+        <div class="viz-tablist" role="tablist" focusgroup="tablist nomemory" aria-label="Commentary visualizations">
+          <button type="button" role="tab" id="tab-foresight" aria-selected="true" focusgroupstart data-viz="foresight">1 · Foresight (Ahead / Behind Target)</button>
+          <button type="button" role="tab" id="tab-cushion" aria-selected="false" data-viz="cushion">2 · Banked Cushion &amp; Required Pace</button>
+          <button type="button" role="tab" id="tab-pace" aria-selected="false" data-viz="pace">3 · Rolling Pace &amp; Pit Stops</button>
+          <button type="button" role="tab" id="tab-milestones" aria-selected="false" data-viz="milestones">4 · Milestone Splits</button>
+        </div>
+
+        <div id="panel-foresight" role="tabpanel" aria-labelledby="tab-foresight" tabindex="0">
+          <div class="card">
+            <div class="card-head">
+              <div>
+                <h3 id="foresightTitle">Foresight — Projected Finish vs Target / Historical Shape</h3>
+                <p id="foresightNote" class="note">
+                  Average pace from gun up to each point, projected to finish. Active DS athletes are measured vs Target; historical lines are shown vs their own finish (above 0 = faster early, below 0 = conservative negative-split opening).
+                </p>
+              </div>
+              <div class="chart-tools">
+                <div class="seg-mini" role="group" aria-label="Y-axis mode">
+                  <button type="button" id="yModeRel" class="ymode-btn active" data-ymode="relative">Relative (0 = On Pace)</button>
+                  <button type="button" id="yModeAbs" class="ymode-btn" data-ymode="absolute">Absolute Finish</button>
+                </div>
+                <label class="inline-check">
+                  <input type="checkbox" id="chkCohortEnvelope" checked>
+                  <span>Neg/Even Cohort Backdrop</span>
+                </label>
+                <button type="button" id="btnWideForesight" class="btn-small">↔ Wide mode</button>
+              </div>
+            </div>
+            <div id="foresightWrap" class="chart-wrap">
+              <div id="chartForesight" class="chart tall"></div>
+            </div>
+          </div>
+        </div>
+
+        <div id="panel-cushion" role="tabpanel" aria-labelledby="tab-cushion" hidden="until-found">
+          <div class="card">
+            <div class="card-head">
+              <div>
+                <h3>Banked Cushion &amp; Required Closing Pace</h3>
+                <p class="note">
+                  Top: physical distance (24h) or minutes (100mi) banked vs an even-split target schedule. Bottom: exact pace per mile needed from that point forward ("Green Line") to hit Target.
+                </p>
+              </div>
+            </div>
+            <div id="chartCushion" class="chart medium"></div>
+            <div id="chartRequired" class="chart medium" style="margin-top:12px"></div>
+          </div>
+        </div>
+
+        <div id="panel-pace" role="tabpanel" aria-labelledby="tab-pace" hidden="until-found">
+          <div class="card">
+            <div class="card-head">
+              <div>
+                <h3>Rolling Pace &amp; Pit-Stop Detector</h3>
+                <p id="paceNote" class="note">
+                  Pace over time or distance (up = faster). Stops (&ge;20s over local lap median) are flagged with red diamonds on high-resolution lap feeds.
+                </p>
+              </div>
+              <div class="chart-tools">
+                <label class="inline-select">Smoothing:
+                  <select id="paceWindowSelect">
+                    <option value="1">1-Mile Splits</option>
+                    <option value="3" selected>3-Mile Rolling</option>
+                    <option value="5">5-Mile Rolling</option>
+                    <option value="0">Raw 400m Laps / Blocks</option>
+                  </select>
+                </label>
+                <label class="inline-select">X-Axis:
+                  <select id="paceXSelect">
+                    <option value="miles" selected>Miles Covered</option>
+                    <option value="hours">Elapsed Hours</option>
+                  </select>
+                </label>
+              </div>
+            </div>
+            <div id="stopSummaryBar" class="stop-summary"></div>
+            <div id="chartPace" class="chart tall"></div>
+          </div>
+        </div>
+
+        <div id="panel-milestones" role="tabpanel" aria-labelledby="tab-milestones" hidden="until-found">
+          <div class="card">
+            <div class="card-head">
+              <div>
+                <h3>Head-to-Head Milestone Splits &amp; First/Second Half Split %</h3>
+                <p class="note">
+                  Interpolated splits across 50 km, 50 mi, 6h, 100 km, 12h, 100 mi, 18h, 200 km, and 24h. Negative split % (&lt; 0%) = faster second half.
+                </p>
+              </div>
+            </div>
+            <div id="milestoneTableMount"></div>
+          </div>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <dialog id="settingsDialog" class="modal-dialog" aria-labelledby="settingsTitle">
+    <form method="dialog" class="dialog-body">
+      <div class="dialog-head">
+        <h3 id="settingsTitle">Live Feed &amp; Data Settings</h3>
+        <button type="submit" class="btn-ghost" aria-label="Close settings">✕</button>
+      </div>
+      <div class="dialog-field">
+        <label for="corsProxyInput">Optional Custom CORS Proxy Prefix (for direct Aravaipa REST polling)</label>
+        <input type="url" id="corsProxyInput" placeholder="https://your-worker.workers.dev/?url=">
+        <small>By default, the site combines 5-min GitHub Actions snapshots (<code>live-data</code> branch) with direct browser ActionCable WebSocket updates (<code>wss://live.aravaiparunning.com/cable</code>).</small>
+      </div>
+      <div class="dialog-field">
+        <label for="manualJsonInput">Import Snapshot JSON (from <code>scripts/fetch_aravaipa_live.py</code>)</label>
+        <input type="file" id="manualJsonInput" accept=".json,application/json">
+      </div>
+      <div id="syncDebugInfo" class="sync-debug"></div>
+      <div class="dialog-actions">
+        <button type="button" id="btnSaveProxy" class="btn-accent">Save Proxy</button>
+        <button type="submit" class="btn-ghost">Close</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script src="js/data-engine.js?v=1"></script>
+  <script src="js/live-client.js?v=1"></script>
+  <script src="js/charts.js?v=1"></script>
+  <script src="js/app.js?v=1"></script>
+</body>
+</html>
