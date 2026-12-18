@@ -18,12 +18,12 @@
 
   const TARGET_PRESETS_100MI = [
     { label: '10:51:39 M WR', sec: 39099 },
-    { label: '11:19:13 US M NR', sec: 40753 },
-    { label: '11:48:33 DS M CR', sec: 42513 },
+    { label: '11:19:09 US M NR', sec: 40749 },
+    { label: '11:47:22 DS M CR', sec: 42442 },
     { label: '12:00:00 Sub-12', sec: 43200 },
-    { label: '12:37:03 IRL W NR', sec: 45423 },
+    { label: '12:37:04 IRL W NR', sec: 45424 },
     { label: '12:42:40 W Ref', sec: 45760 },
-    { label: '13:01:39 DS W CR', sec: 46899 },
+    { label: '13:02:17 DS W CR', sec: 46937 },
     { label: '14:00:00 Sub-14', sec: 50400 },
   ];
 
@@ -36,12 +36,11 @@
 
     editionYear: '2026',
     mode: '24h', // '24h' | '100mi'
-    yMode: 'relative', // 'relative' | 'absolute'
+    yMode: 'target', // 'target' | 'absolute' | 'shape'
     target24hMi: 160.0,
     target100miS: 43200, // 12:00:00
     scrubHours: 24.0, // 24.0 = full / LIVE
-    normalizeOwn: false,
-    showEnvelope: true,
+    showEnvelope: false,
     activeViz: 'foresight',
     paceWindow: 3,
     paceXAxis: 'miles',
@@ -137,8 +136,11 @@
     if (params.get('mode') === '100mi') {
       state.mode = '100mi';
     }
-    if (params.get('ymode') === 'absolute') {
-      state.yMode = 'absolute';
+    const ym = params.get('ymode');
+    if (ym === 'absolute' || ym === 'shape' || ym === 'target') {
+      state.yMode = ym;
+    } else if (ym === 'relative') {
+      state.yMode = 'target';
     }
     if (params.get('t24') && isFinite(Number(params.get('t24')))) {
       state.target24hMi = Number(params.get('t24'));
@@ -169,7 +171,7 @@
     const params = new URLSearchParams();
     if (state.editionYear !== '2026') params.set('event', state.editionYear);
     if (state.mode !== '24h') params.set('mode', state.mode);
-    if (state.yMode !== 'relative') params.set('ymode', state.yMode);
+    if (state.yMode !== 'target') params.set('ymode', state.yMode);
     if (Math.abs(state.target24hMi - 160.0) > 0.01) params.set('t24', state.target24hMi.toFixed(2));
     if (state.target100miS !== 43200) params.set('t100', String(Math.round(state.target100miS)));
     if (state.scrubHours < 24.0) params.set('scrub', String(state.scrubHours));
@@ -209,15 +211,53 @@
     renderAll();
   }
 
+  function getReferenceClockS(ed, cutoffHours) {
+    if (cutoffHours != null) return cutoffHours * 3600;
+    const loopM = ed.loop_m || 400;
+    let maxT = 0;
+    for (const r of ed.runners || []) {
+      const pts = DSDataEngine.normalizePoints(r, loopM);
+      if (pts.length) {
+        const lt = pts[pts.length - 1].t;
+        if (lt > maxT) maxT = lt;
+      }
+    }
+    return maxT > 0 ? maxT : null;
+  }
+
+  function getSortedDsRunners(runners, loopM, cutoffHours) {
+    const prepared = runners.map((r, origIdx) => {
+      const pts = DSDataEngine.truncateByHours(DSDataEngine.normalizePoints(r, loopM), cutoffHours);
+      const last = pts.length ? pts[pts.length - 1] : null;
+      const t100 = (state.mode === '100mi' && pts.length)
+        ? DSDataEngine.interpolateTimeAtDist(pts, DSDataEngine.TARGET_100MI_M)
+        : null;
+      return { r, origIdx, pts, last, t100 };
+    });
+
+    prepared.sort((a, b) => {
+      if (state.mode === '100mi') {
+        if (a.t100 != null && b.t100 != null) return a.t100 - b.t100;
+        if (a.t100 != null) return -1;
+        if (b.t100 != null) return 1;
+      }
+      const ad = a.last ? a.last.d_m : -1;
+      const bd = b.last ? b.last.d_m : -1;
+      if (bd !== ad) return bd - ad;
+      return a.origIdx - b.origIdx;
+    });
+
+    return prepared;
+  }
+
   function selectTopNActive(n = 4) {
-    const ed = state.editions[state.editionYear];
-    if (!ed) return;
-    const runners = ed.runners || [];
+    const ed = getActiveEdition();
+    const cutoff = getScrubCutoff();
+    const sorted = getSortedDsRunners(ed.runners || [], ed.loop_m || 400, cutoff);
     let picked = 0;
-    for (const r of runners) {
-      const pts = DSDataEngine.normalizePoints(r, ed.loop_m || 400);
-      if (!pts.length) continue;
-      state.selectedDsPids.add(Number(r.pid));
+    for (const entry of sorted) {
+      if (!entry.pts.length) continue;
+      state.selectedDsPids.add(Number(entry.r.pid));
       picked++;
       if (picked >= n) break;
     }
@@ -292,10 +332,21 @@
   function syncControlsUI() {
     document.getElementById('mode24h').classList.toggle('active', state.mode === '24h');
     document.getElementById('mode100mi').classList.toggle('active', state.mode === '100mi');
-    document.getElementById('yModeRel').classList.toggle('active', state.yMode === 'relative');
+    document.getElementById('yModeTarget').classList.toggle('active', state.yMode === 'target');
     document.getElementById('yModeAbs').classList.toggle('active', state.yMode === 'absolute');
+    document.getElementById('yModeShape').classList.toggle('active', state.yMode === 'shape');
     document.getElementById('chkCohortEnvelope').checked = state.showEnvelope;
-    document.getElementById('chkNormalizeOwn').checked = state.normalizeOwn;
+
+    const foresightNote = document.getElementById('foresightNote');
+    if (foresightNote) {
+      if (state.yMode === 'absolute') {
+        foresightNote.textContent = 'Projected 24h distance or 100mi finish time on the absolute scale, compared directly against the yellow Target line.';
+      } else if (state.yMode === 'shape') {
+        foresightNote.textContent = 'Completed races normalized to 0 at their own finish to compare early-vs-late pacing shapes (+ = positive split, − = negative split); active racers compare vs Target.';
+      } else {
+        foresightNote.textContent = 'Projected finish vs Target baseline (0 = Target). Every runner and benchmark is measured against the same Target.';
+      }
+    }
 
     const targetLabel = document.getElementById('targetInputLabel');
     const targetInput = document.getElementById('targetInput');
@@ -310,7 +361,7 @@
       }
       targetSlider.min = '100';
       targetSlider.max = '205';
-      targetSlider.step = '0.5';
+      targetSlider.step = '0.01';
       targetSlider.value = String(state.target24hMi);
       const km = (state.target24hMi * DSDataEngine.MILE_M) / 1000;
       const pace = DSDataEngine.DAY_S / state.target24hMi;
@@ -445,10 +496,11 @@
     const ed = getActiveEdition();
     const loopM = ed.loop_m || 400;
     const cutoff = getScrubCutoff();
+    const refClockS = getReferenceClockS(ed, cutoff);
     const q = state.dsSearch.toLowerCase().trim();
     const listEl = document.getElementById('dsList');
 
-    const runners = (ed.runners || []).filter((r) => {
+    const filteredRunners = (ed.runners || []).filter((r) => {
       if (state.dsFilterSex !== 'all' && r.sex !== state.dsFilterSex) return false;
       if (q) {
         const hay = `${r.name} ${r.bib} ${r.country || ''} ${r.ag || ''}`.toLowerCase();
@@ -456,6 +508,8 @@
       }
       return true;
     });
+
+    const runners = getSortedDsRunners(filteredRunners, loopM, cutoff);
 
     document.getElementById('dsCountBadge').textContent = String(runners.length);
 
@@ -466,16 +520,16 @@
 
     const selectedOrder = Array.from(state.selectedDsPids);
     listEl.innerHTML = runners
-      .map((r) => {
+      .map(({ r, pts }) => {
         const pid = Number(r.pid);
         const checked = state.selectedDsPids.has(pid);
         const colorIdx = selectedOrder.indexOf(pid);
         const color = colorIdx >= 0 ? DSCharts.LIVE_COLORS[colorIdx % DSCharts.LIVE_COLORS.length] : null;
-        const pts = DSDataEngine.truncateByHours(DSDataEngine.normalizePoints(r, loopM), cutoff);
         const sum = DSDataEngine.computeRunnerSummary(pts, {
           mode: state.mode,
           anchorMi: state.target24hMi,
           anchorH: state.target100miS / 3600,
+          referenceClockS: refClockS,
         });
 
         let rightHtml = '';
@@ -483,9 +537,11 @@
           const mark = state.mode === '24h'
             ? `${sum.distMi.toFixed(2)} mi`
             : (sum.finished100 ? DSDataEngine.fmtHMS(sum.elapsedS) : `${sum.distMi.toFixed(1)} mi`);
-          const sub = state.mode === '24h'
-            ? `proj ${sum.projMi.toFixed(1)} mi`
-            : `proj ${DSDataEngine.fmtHoursToHMS(sum.projH)}`;
+          const sub = sum.stoppedEarly
+            ? `Stopped @ ${sum.stoppedAtH.toFixed(1)}h`
+            : (state.mode === '24h'
+                ? `proj ${sum.projMi.toFixed(1)} mi`
+                : `proj ${DSDataEngine.fmtHoursToHMS(sum.projH)}`);
           rightHtml = `<span class="item-mark">${mark}</span><span>${sub}</span>`;
         } else {
           const pbs = state.pbByEntrantPid.get(pid) || [];
@@ -499,6 +555,7 @@
           r.ag,
           r.country,
         ].filter(Boolean).map((t) => `<span class="tag-mini">${escapeHtml(t)}</span>`).join('');
+        const noteTag = r.note ? `<span class="tag-mini" title="${escapeHtml(r.note)}">⚠</span>` : '';
 
         return `
           <label class="picker-item${checked ? ' selected' : ''}">
@@ -508,7 +565,7 @@
                 ${color ? `<span class="swatch" style="background:${color}"></span>` : ''}
                 <span>${escapeHtml(r.name)}</span>
               </div>
-              <div class="item-sub">${tags}</div>
+              <div class="item-sub">${tags}${noteTag}</div>
             </div>
             <div class="item-right">${rightHtml}</div>
           </label>
@@ -543,17 +600,24 @@
     const q = state.benchSearch.toLowerCase().trim();
     const listEl = document.getElementById('benchList');
 
-    const rows = state.benchmarks.filter((b) => {
-      if (state.mode === '24h' && !b.has_24h) return false;
-      if (state.mode === '100mi' && !b.has_100mi) return false;
-      if (state.benchFilterSex !== 'all' && b.sex !== state.benchFilterSex) return false;
-      if (state.benchFilterCat !== 'all' && !(b.categories || []).includes(state.benchFilterCat)) return false;
-      if (q) {
-        const hay = `${b.name} ${b.year} ${b.series} ${b.country || ''} ${(b.badges || []).join(' ')}`.toLowerCase();
-        if (!hay.includes(q)) return false;
-      }
-      return true;
-    });
+    const rows = state.benchmarks
+      .filter((b) => {
+        if (state.mode === '24h' && !b.has_24h) return false;
+        if (state.mode === '100mi' && !b.has_100mi) return false;
+        if (state.benchFilterSex !== 'all' && b.sex !== state.benchFilterSex) return false;
+        if (state.benchFilterCat !== 'all' && !(b.categories || []).includes(state.benchFilterCat)) return false;
+        if (q) {
+          const hay = `${b.name} ${b.year} ${b.series} ${b.country || ''} ${(b.badges || []).join(' ')}`.toLowerCase();
+          if (!hay.includes(q)) return false;
+        }
+        return true;
+      })
+      .sort((a, b) => {
+        if (state.mode === '100mi') {
+          return (a.t_100mi_s || 1e9) - (b.t_100mi_s || 1e9);
+        }
+        return (b.final_24h_mi || 0) - (a.final_24h_mi || 0);
+      });
 
     document.getElementById('benchCountBadge').textContent = String(rows.length);
 
@@ -685,68 +749,93 @@
       });
     });
 
-    // KPI Cards for up to 4 active DS athletes with data
-    const activeWithData = activeEntries.filter((x) => x.points.length > 0).slice(0, 4);
-    if (!activeWithData.length) {
-      kpiStrip.innerHTML = '';
-      return;
-    }
+    const renderKpiCard = (title, color, s, extraSub = '') => {
+      const deltaTxt = state.mode === '24h'
+        ? `${s.deltaMi >= 0 ? '+' : ''}${s.deltaMi.toFixed(2)} mi`
+        : `${s.deltaMin >= 0 ? '+' : ''}${s.deltaMin.toFixed(1)} min`;
+      const isAhead = state.mode === '24h' ? s.deltaMi >= 0 : s.deltaMin >= 0;
+      const bankTxt = state.mode === '24h'
+        ? `${s.bankMi >= 0 ? '+' : ''}${s.bankMi.toFixed(2)} mi`
+        : `${s.bankMin >= 0 ? '+' : ''}${s.bankMin.toFixed(1)} min`;
+      const statusSub = s.stoppedEarly
+        ? `Stopped @ ${s.stoppedAtH.toFixed(1)}h`
+        : `${DSDataEngine.fmtHMS(s.elapsedS)} · ${s.distMi.toFixed(2)} mi`;
 
-    kpiStrip.innerHTML = activeWithData
-      .map((item, idx) => {
-        const color = DSCharts.LIVE_COLORS[idx % DSCharts.LIVE_COLORS.length];
-        const anchorMi = item.customTargetMi ?? state.target24hMi;
-        const anchorH = item.customTargetH ?? (state.target100miS / 3600);
-        const s = DSDataEngine.computeRunnerSummary(item.points, {
-          mode: state.mode,
-          anchorMi,
-          anchorH,
-        });
-
-        const deltaTxt = state.mode === '24h'
-          ? `${s.deltaMi >= 0 ? '+' : ''}${s.deltaMi.toFixed(2)} mi`
-          : `${s.deltaMin >= 0 ? '+' : ''}${s.deltaMin.toFixed(1)} min`;
-        const isAhead = state.mode === '24h' ? s.deltaMi >= 0 : s.deltaMin >= 0;
-        const bankTxt = state.mode === '24h'
-          ? `${s.bankMi >= 0 ? '+' : ''}${s.bankMi.toFixed(2)} mi`
-          : `${s.bankMin >= 0 ? '+' : ''}${s.bankMin.toFixed(1)} min`;
-
-        return `
-          <div class="kpi-card" style="border-left-color:${color}">
-            <div class="kpi-head">
-              <span class="kpi-name">${escapeHtml(item.runner.name)}</span>
-              <span class="kpi-sub">${DSDataEngine.fmtHMS(s.elapsedS)} · ${s.distMi.toFixed(2)} mi</span>
+      return `
+        <div class="kpi-card" style="border-left-color:${color}">
+          <div class="kpi-head">
+            <span class="kpi-name">${escapeHtml(title)}</span>
+            <span class="kpi-sub">${statusSub}${extraSub}</span>
+          </div>
+          <div class="kpi-grid">
+            <div class="kpi-metric">
+              <div class="k">On Pace For</div>
+              <div class="v">${state.mode === '24h' ? s.projMi.toFixed(2) + ' mi' : DSDataEngine.fmtHoursToHMS(s.projH)}</div>
             </div>
-            <div class="kpi-grid">
-              <div class="kpi-metric">
-                <div class="k">On Pace For</div>
-                <div class="v">${state.mode === '24h' ? s.projMi.toFixed(2) + ' mi' : DSDataEngine.fmtHoursToHMS(s.projH)}</div>
-              </div>
-              <div class="kpi-metric">
-                <div class="k">Vs Target</div>
-                <div class="v ${isAhead ? 'ahead' : 'behind'}">${deltaTxt}</div>
-              </div>
-              <div class="kpi-metric">
-                <div class="k">Banked</div>
-                <div class="v ${isAhead ? 'ahead' : 'behind'}">${bankTxt}</div>
-              </div>
-              <div class="kpi-metric">
-                <div class="k">Avg Pace</div>
-                <div class="v">${DSDataEngine.fmtPace(s.avgPace)}/mi</div>
-              </div>
-              <div class="kpi-metric">
-                <div class="k">Recent 5mi</div>
-                <div class="v">${DSDataEngine.fmtPace(s.recentPace)}/mi</div>
-              </div>
-              <div class="kpi-metric">
-                <div class="k">Need Close</div>
-                <div class="v">${s.reqPace ? DSDataEngine.fmtPace(s.reqPace) + '/mi' : '—'}</div>
-              </div>
+            <div class="kpi-metric">
+              <div class="k">Vs Target</div>
+              <div class="v ${isAhead ? 'ahead' : 'behind'}">${deltaTxt}</div>
+            </div>
+            <div class="kpi-metric">
+              <div class="k">Banked</div>
+              <div class="v ${isAhead ? 'ahead' : 'behind'}">${bankTxt}</div>
+            </div>
+            <div class="kpi-metric">
+              <div class="k">Avg Pace</div>
+              <div class="v">${DSDataEngine.fmtPace(s.avgPace)}/mi</div>
+            </div>
+            <div class="kpi-metric">
+              <div class="k">Recent 5mi</div>
+              <div class="v">${DSDataEngine.fmtPace(s.recentPace)}/mi</div>
+            </div>
+            <div class="kpi-metric">
+              <div class="k">Need Close</div>
+              <div class="v">${s.reqPace ? DSDataEngine.fmtPace(s.reqPace) + '/mi' : '—'}</div>
             </div>
           </div>
-        `;
-      })
-      .join('');
+        </div>
+      `;
+    };
+
+    // KPI Cards for up to 4 active DS athletes with data (or selected benchmarks when pre-race / no active laps)
+    const activeWithData = activeEntries.filter((x) => x.points.length > 0).slice(0, 4);
+    const ed = getActiveEdition();
+    const cutoff = getScrubCutoff();
+    const refClockS = getReferenceClockS(ed, cutoff);
+
+    if (activeWithData.length) {
+      kpiStrip.innerHTML = activeWithData
+        .map((item, idx) => {
+          const color = DSCharts.LIVE_COLORS[idx % DSCharts.LIVE_COLORS.length];
+          const anchorMi = item.customTargetMi ?? state.target24hMi;
+          const anchorH = item.customTargetH ?? (state.target100miS / 3600);
+          const s = DSDataEngine.computeRunnerSummary(item.points, {
+            mode: state.mode,
+            anchorMi,
+            anchorH,
+            referenceClockS: refClockS,
+          });
+          return renderKpiCard(item.runner.name, color, s);
+        })
+        .join('');
+    } else {
+      const benchCards = benchEntries
+        .filter((b) => (state.mode === '24h' ? b.has_24h : b.has_100mi))
+        .slice(0, 4);
+      kpiStrip.innerHTML = benchCards
+        .map((b, idx) => {
+          const color = DSCharts.REF_COLORS[idx % DSCharts.REF_COLORS.length];
+          const pts = DSDataEngine.truncateByHours(DSDataEngine.normalizePoints(b, 400), cutoff);
+          if (!pts.length) return '';
+          const s = DSDataEngine.computeRunnerSummary(pts, {
+            mode: state.mode,
+            anchorMi: state.target24hMi,
+            anchorH: state.target100miS / 3600,
+          });
+          return renderKpiCard(`${b.name} '${String(b.year).slice(-2)}`, color, s, ` · ${b.series}`);
+        })
+        .join('');
+    }
   }
 
   function renderActiveViz() {
@@ -767,7 +856,8 @@
       selectedBenchmarks,
       cohortEnvelope,
       showEnvelope: state.showEnvelope,
-      normalizeActiveOwn: state.normalizeOwn,
+      scrubHours: state.scrubHours,
+      wideWidth: state.wideMode ? 1400 : null,
       paceWindow: state.paceWindow,
       paceXAxis: state.paceXAxis,
     };
@@ -850,21 +940,21 @@
       renderAll();
     });
 
-    document.getElementById('yModeRel').addEventListener('click', () => {
-      state.yMode = 'relative';
+    document.getElementById('yModeTarget').addEventListener('click', () => {
+      state.yMode = 'target';
       renderAll();
     });
     document.getElementById('yModeAbs').addEventListener('click', () => {
       state.yMode = 'absolute';
       renderAll();
     });
+    document.getElementById('yModeShape').addEventListener('click', () => {
+      state.yMode = 'shape';
+      renderAll();
+    });
 
     document.getElementById('chkCohortEnvelope').addEventListener('change', (e) => {
       state.showEnvelope = e.target.checked;
-      renderActiveViz();
-    });
-    document.getElementById('chkNormalizeOwn').addEventListener('change', (e) => {
-      state.normalizeOwn = e.target.checked;
       renderActiveViz();
     });
 
@@ -887,7 +977,9 @@
         }
       }
     };
+    targetInput.addEventListener('input', commitTargetInput);
     targetInput.addEventListener('change', commitTargetInput);
+    targetInput.addEventListener('blur', () => syncControlsUI());
     targetInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') commitTargetInput(); });
     targetSlider.addEventListener('input', () => {
       state.activePresetId = null;

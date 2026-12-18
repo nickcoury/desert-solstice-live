@@ -165,15 +165,15 @@
 
   function computeForesightSeries(points, opts) {
     const mode = opts.mode || '24h';
-    const yMode = opts.yMode || 'relative';
-    const isHistorical = !!opts.isHistorical;
+    const yMode = opts.yMode || 'target';
+    const useOwnAnchor = opts.useOwnAnchor != null ? !!opts.useOwnAnchor : !!opts.isHistorical;
 
     if (!points || !points.length) {
       return { x: [], y: [], proj: [], hover: [] };
     }
 
     if (mode === '24h') {
-      const anchorMi = isHistorical ? Number(opts.final24hMi) : Number(opts.anchorMi);
+      const anchorMi = useOwnAnchor ? Number(opts.final24hMi) : Number(opts.anchorMi);
       if (!anchorMi || !isFinite(anchorMi)) {
         return { x: [], y: [], proj: [], hover: [] };
       }
@@ -187,7 +187,7 @@
         if (p.t < minT || p.t <= 0 || p.d_mi <= 0) continue;
         const th = p.t / 3600;
         const projMi = p.d_mi * (DAY_S / p.t);
-        const valY = yMode === 'relative' ? projMi - anchorMi : projMi;
+        const valY = yMode === 'absolute' ? projMi : projMi - anchorMi;
         const delta = projMi - anchorMi;
         const avgPace = p.t / p.d_mi;
         x.push(Number(th.toFixed(4)));
@@ -197,7 +197,7 @@
           `${th.toFixed(2)}h (${fmtHMS(p.t)})<br>` +
           `Distance: <b>${p.d_mi.toFixed(2)} mi</b> (${(p.d_m / 1000).toFixed(2)} km)<br>` +
           `Avg pace: <b>${fmtPace(avgPace)}/mi</b><br>` +
-          `On pace for: <b>${projMi.toFixed(2)} mi</b> (${delta >= 0 ? '+' : ''}${delta.toFixed(2)} mi vs ${anchorMi.toFixed(2)})`
+          `On pace for: <b>${projMi.toFixed(2)} mi</b> (${delta >= 0 ? '+' : ''}${delta.toFixed(2)} mi vs ${anchorMi.toFixed(2)}${useOwnAnchor ? ' own' : ''})`
         );
       }
       return { x, y, proj, hover };
@@ -206,7 +206,7 @@
     // 100-mile mode
     const pts100 = sliceTo100Miles(points);
     if (!pts100.length) return { x: [], y: [], proj: [], hover: [] };
-    const anchorH = isHistorical
+    const anchorH = useOwnAnchor
       ? Number(opts.t100miS) / 3600
       : Number(opts.anchorH);
     if (!anchorH || !isFinite(anchorH)) {
@@ -224,7 +224,7 @@
       const projH = th * (100.0 / p.d_mi);
       // Relative: (anchorH - projH) * 60 => positive minutes means FASTER / AHEAD of target
       const deltaMin = (anchorH - projH) * 60.0;
-      const valY = yMode === 'relative' ? deltaMin : projH;
+      const valY = yMode === 'absolute' ? projH : deltaMin;
       const avgPace = p.t / p.d_mi;
       x.push(Number(p.d_mi.toFixed(3)));
       y.push(Number(valY.toFixed(3)));
@@ -232,7 +232,7 @@
       hover.push(
         `Mile <b>${p.d_mi.toFixed(2)}</b> · ${fmtHMS(p.t)}<br>` +
         `Avg pace: <b>${fmtPace(avgPace)}/mi</b><br>` +
-        `On pace for: <b>${fmtHoursToHMS(projH)}</b> (${deltaMin >= 0 ? '+' : ''}${deltaMin.toFixed(1)} min vs ${fmtHoursToHMS(anchorH)})`
+        `On pace for: <b>${fmtHoursToHMS(projH)}</b> (${deltaMin >= 0 ? '+' : ''}${deltaMin.toFixed(1)} min vs ${fmtHoursToHMS(anchorH)}${useOwnAnchor ? ' own' : ''})`
       );
     }
     return { x, y, proj, hover };
@@ -240,16 +240,18 @@
 
   function computeCushionAndRequiredSeries(points, opts) {
     const mode = opts.mode || '24h';
-    const isHistorical = !!opts.isHistorical;
+    const useOwnAnchor = opts.useOwnAnchor != null ? !!opts.useOwnAnchor : !!opts.isHistorical;
     if (!points || !points.length) {
       return { x: [], cushion: [], requiredPace: [], hoverCushion: [], hoverReq: [] };
     }
 
     if (mode === '24h') {
-      const anchorMi = isHistorical ? Number(opts.final24hMi) : Number(opts.anchorMi);
+      const anchorMi = useOwnAnchor ? Number(opts.final24hMi) : Number(opts.anchorMi);
       if (!anchorMi || !isFinite(anchorMi)) {
         return { x: [], cushion: [], requiredPace: [], hoverCushion: [], hoverReq: [] };
       }
+      const evenTargetPace = DAY_S / anchorMi;
+      const maxReqDisplay = Math.min(1320, Math.max(960, evenTargetPace * 1.75));
       const x = [];
       const cushion = [];
       const requiredPace = [];
@@ -263,33 +265,42 @@
         const remH = 24.0 - th;
         const remMi = anchorMi - p.d_mi;
         let reqSec = null;
+        let reqPlot = null;
         if (th >= 0.25 && remH > 0.08 && remMi > 0.1) {
           reqSec = (remH * 3600) / remMi;
-          if (reqSec > 2400 || reqSec < 220) reqSec = null;
+          if (reqSec >= 220 && reqSec <= maxReqDisplay) {
+            reqPlot = Number(reqSec.toFixed(1));
+          }
         }
         x.push(Number(th.toFixed(4)));
         cushion.push(Number(bankMi.toFixed(3)));
-        requiredPace.push(reqSec != null ? Number(reqSec.toFixed(1)) : null);
+        requiredPace.push(reqPlot);
         hoverCushion.push(
           `${th.toFixed(2)}h · ${p.d_mi.toFixed(2)} mi<br>` +
           `Even-split target @ ${th.toFixed(1)}h: ${schedMi.toFixed(2)} mi<br>` +
           `Banked cushion: <b>${bankMi >= 0 ? '+' : ''}${bankMi.toFixed(2)} mi</b>`
         );
-        hoverReq.push(
-          reqSec != null
-            ? `${th.toFixed(2)}h · Need <b>${fmtPace(reqSec)}/mi</b> over final ${remMi.toFixed(1)} mi (${remH.toFixed(1)}h left)`
-            : `${th.toFixed(2)}h · Target ${anchorMi.toFixed(2)} mi already secured or race complete`
-        );
+        let reqNote;
+        if (reqPlot != null) {
+          reqNote = `${th.toFixed(2)}h · Need <b>${fmtPace(reqSec)}/mi</b> over final ${remMi.toFixed(1)} mi (${remH.toFixed(1)}h left)`;
+        } else if (reqSec != null && reqSec > maxReqDisplay) {
+          reqNote = `${th.toFixed(2)}h · Target locked (walkable): need ${fmtPace(reqSec)}/mi over final ${remMi.toFixed(1)} mi (${remH.toFixed(1)}h left)`;
+        } else {
+          reqNote = `${th.toFixed(2)}h · Target ${anchorMi.toFixed(2)} mi already secured or race complete`;
+        }
+        hoverReq.push(reqNote);
       }
       return { x, cushion, requiredPace, hoverCushion, hoverReq };
     }
 
     // 100-mile mode
     const pts100 = sliceTo100Miles(points);
-    const anchorH = isHistorical ? Number(opts.t100miS) / 3600 : Number(opts.anchorH);
+    const anchorH = useOwnAnchor ? Number(opts.t100miS) / 3600 : Number(opts.anchorH);
     if (!anchorH || !isFinite(anchorH)) {
       return { x: [], cushion: [], requiredPace: [], hoverCushion: [], hoverReq: [] };
     }
+    const evenTargetPace = (anchorH * 3600) / 100.0;
+    const maxReqDisplay = Math.min(1320, Math.max(960, evenTargetPace * 1.75));
     const x = [];
     const cushion = [];
     const requiredPace = [];
@@ -303,23 +314,30 @@
       const remMi = 100.0 - p.d_mi;
       const remH = anchorH - th;
       let reqSec = null;
+      let reqPlot = null;
       if (p.d_mi >= 1.0 && remMi > 0.2 && remH > 0.02) {
         reqSec = (remH * 3600) / remMi;
-        if (reqSec > 2400 || reqSec < 220) reqSec = null;
+        if (reqSec >= 220 && reqSec <= maxReqDisplay) {
+          reqPlot = Number(reqSec.toFixed(1));
+        }
       }
       x.push(Number(p.d_mi.toFixed(3)));
       cushion.push(Number(bankMin.toFixed(2)));
-      requiredPace.push(reqSec != null ? Number(reqSec.toFixed(1)) : null);
+      requiredPace.push(reqPlot);
       hoverCushion.push(
         `Mile ${p.d_mi.toFixed(2)} · ${fmtHMS(p.t)}<br>` +
         `Even-split schedule: ${fmtHoursToHMS(schedH)}<br>` +
         `Time banked: <b>${bankMin >= 0 ? '+' : ''}${bankMin.toFixed(1)} min</b>`
       );
-      hoverReq.push(
-        reqSec != null
-          ? `Mile ${p.d_mi.toFixed(1)} · Need <b>${fmtPace(reqSec)}/mi</b> over final ${remMi.toFixed(1)} mi (${fmtHoursToHMS(remH)} left)`
-          : `Mile ${p.d_mi.toFixed(1)} · ${remH <= 0 ? 'Behind target clock' : 'Finish line'}`
-      );
+      let reqNote;
+      if (reqPlot != null) {
+        reqNote = `Mile ${p.d_mi.toFixed(1)} · Need <b>${fmtPace(reqSec)}/mi</b> over final ${remMi.toFixed(1)} mi (${fmtHoursToHMS(remH)} left)`;
+      } else if (reqSec != null && reqSec > maxReqDisplay) {
+        reqNote = `Mile ${p.d_mi.toFixed(1)} · Target locked (walkable): need ${fmtPace(reqSec)}/mi over final ${remMi.toFixed(1)} mi`;
+      } else {
+        reqNote = `Mile ${p.d_mi.toFixed(1)} · ${remH <= 0 ? 'Behind target clock' : 'Finish line'}`;
+      }
+      hoverReq.push(reqNote);
     }
     return { x, cushion, requiredPace, hoverCushion, hoverReq };
   }
@@ -501,21 +519,21 @@
       const t50 = interpolateTimeAtDist(points, 50 * MILE_M);
       if (!t100 || !t50 || t50 <= 0 || t100 <= t50) return null;
       const t2 = t100 - t50;
-      return ((t2 - t50) / t50) * 100.0;
+      return ((t2 - t50) / t100) * 100.0;
     }
-    // 24h halves
+    // 24h halves: (first12h_d - second12h_d) / total_d * 100 (negative = farther in 2nd half)
     const last = points[points.length - 1];
     if (last.t < 22.5 * 3600) return null;
     const d12 = interpolateDistAtTime(points, 12 * 3600);
     const d24 = officialFinalM || interpolateDistAtTime(points, DAY_S) || last.d_m;
     if (!d12 || !d24 || d12 <= 0 || d24 <= d12) return null;
     const dSecond = d24 - d12;
-    // Pace = time/dist -> pace2/pace1 - 1 = (d12 / dSecond) - 1
-    return ((d12 - dSecond) / dSecond) * 100.0;
+    return ((d12 - dSecond) / d24) * 100.0;
   }
 
-  function computeMilestones(points, runner) {
+  function computeMilestones(points, runner, isTruncated = false) {
     if (!points || !points.length) return {};
+    const last = points[points.length - 1];
     const t50k = interpolateTimeAtDist(points, 50000);
     const t50mi = interpolateTimeAtDist(points, 50 * MILE_M);
     const t100k = interpolateTimeAtDist(points, 100000);
@@ -524,9 +542,15 @@
     const d6h = interpolateDistAtTime(points, 6 * 3600);
     const d12h = interpolateDistAtTime(points, 12 * 3600);
     const d18h = interpolateDistAtTime(points, 18 * 3600);
-    const d24h = runner.final_24h_m || runner.final_m || interpolateDistAtTime(points, DAY_S);
-    const split24 = runner.split_24h_pct != null ? runner.split_24h_pct : computeSplitHalves(points, '24h', d24h);
-    const split100 = runner.split_100mi_pct != null ? runner.split_100mi_pct : computeSplitHalves(points, '100mi');
+    const d24h = isTruncated
+      ? (last.t >= DAY_S - 60 ? last.d_m : null)
+      : (runner.final_24h_m || runner.final_m || interpolateDistAtTime(points, DAY_S));
+    const split24 = isTruncated
+      ? computeSplitHalves(points, '24h', d24h)
+      : (runner.split_24h_pct != null ? runner.split_24h_pct : computeSplitHalves(points, '24h', d24h));
+    const split100 = isTruncated
+      ? computeSplitHalves(points, '100mi')
+      : (runner.split_100mi_pct != null ? runner.split_100mi_pct : computeSplitHalves(points, '100mi'));
     const stops = computeRollingPaceAndStops(points, 3, 'miles');
 
     return {
@@ -571,6 +595,8 @@
       ? (last.t - points[points.length - 2].t) / Math.max(0.01, last.d_mi - points[points.length - 2].d_mi)
       : avgPace;
 
+    const referenceClockS = opts.referenceClockS != null ? Number(opts.referenceClockS) : null;
+
     if (mode === '24h') {
       const anchorMi = Number(opts.anchorMi) || 160;
       const projMi = last.d_mi * (DAY_S / last.t);
@@ -580,6 +606,7 @@
       const remH = Math.max(0, 24.0 - th);
       const remMi = anchorMi - last.d_mi;
       const reqPace = remH > 0.05 && remMi > 0.05 ? (remH * 3600) / remMi : null;
+      const stoppedEarly = referenceClockS != null && (referenceClockS - last.t) > 1800;
       return {
         hasData: true,
         elapsedS: last.t,
@@ -592,6 +619,8 @@
         deltaMi,
         bankMi,
         reqPace,
+        stoppedEarly,
+        stoppedAtH: stoppedEarly ? last.t / 3600 : null,
       };
     }
 
@@ -606,6 +635,8 @@
     const remMi = Math.max(0, 100.0 - cur.d_mi);
     const remH = anchorH - th;
     const reqPace = remMi > 0.1 && remH > 0.01 ? (remH * 3600) / remMi : null;
+    const finished100 = cur.d_mi >= 99.99;
+    const stoppedEarly = !finished100 && referenceClockS != null && (referenceClockS - cur.t) > 1800;
 
     return {
       hasData: true,
@@ -619,7 +650,9 @@
       deltaMin,
       bankMin,
       reqPace,
-      finished100: cur.d_mi >= 99.99,
+      finished100,
+      stoppedEarly,
+      stoppedAtH: stoppedEarly ? cur.t / 3600 : null,
     };
   }
 

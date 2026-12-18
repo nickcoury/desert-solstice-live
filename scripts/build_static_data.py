@@ -249,12 +249,12 @@ CURATED_BENCHMARKS: dict[int, dict] = {
     1001: {
         "name": "Zach Bitter", "sex": "M", "country": "USA",
         "categories": ["world_record", "national_record", "negative_split"],
-        "badges": ["USA 100mi Track NR (11:19:18)", "-0.01% Neg Split"],
+        "badges": ["USA 100mi Track NR (11:19:09)", "-0.01% Neg Split"],
     },
     1511: {
         "name": "Zach Bitter", "sex": "M", "country": "USA",
         "categories": ["desert_solstice"],
-        "badges": ["DS 100mi CR (11:48:33)"],
+        "badges": ["DS 100mi CR (11:47:22)"],
     },
     1204: {
         "name": "Zach Bitter", "sex": "M", "country": "USA",
@@ -294,7 +294,7 @@ CURATED_BENCHMARKS: dict[int, dict] = {
     1063: {
         "name": "Camille Herron", "sex": "F", "country": "USA",
         "categories": ["desert_solstice"],
-        "badges": ["DS Women's 100mi CR (13:01:39)"],
+        "badges": ["DS Women's 100mi CR (13:02:17)"],
     },
     944: {
         "name": "Camille Herron", "sex": "F", "country": "USA",
@@ -538,6 +538,29 @@ def interpolate_100mi_s(pts: list[list[float]]) -> float | None:
     return None
 
 
+SPECIAL_NAME_FIXES = {
+    "Coury Nick": "Nick Coury",
+}
+
+
+def clean_runner_name(name: str) -> str:
+    raw = " ".join((name or "").strip().split())
+    if not raw:
+        return raw
+    if raw in SPECIAL_NAME_FIXES:
+        return SPECIAL_NAME_FIXES[raw]
+    if "," in raw:
+        parts = [p.strip() for p in raw.split(",", 1)]
+        if len(parts) == 2 and parts[0] and parts[1]:
+            raw = f"{parts[1]} {parts[0]}"
+    tokens = raw.split()
+    if len(tokens) == 2 and tokens[0].isupper() and len(tokens[0]) > 1 and not tokens[1].isupper():
+        raw = f"{tokens[1]} {tokens[0].title()}"
+    elif any(t.isupper() and len(t) > 2 for t in tokens):
+        raw = " ".join(t.title() if (t.isupper() and len(t) > 2) else t for t in tokens)
+    return SPECIAL_NAME_FIXES.get(raw, raw)
+
+
 def compute_split_100mi_pct(pts: list[list[float]], t100: float | None) -> float | None:
     if not pts or not t100 or t100 <= 0:
         return None
@@ -555,7 +578,7 @@ def compute_split_100mi_pct(pts: list[list[float]], t100: float | None) -> float
     if t50 is None or t50 <= 0 or t100 <= t50:
         return None
     t_second = t100 - t50
-    return round((t_second - t50) / t50 * 100.0, 2)
+    return round((t_second - t50) / t100 * 100.0, 2)
 
 
 def fetch_db_splits(cur: sqlite3.Cursor, rid: int) -> list[list[float]]:
@@ -622,10 +645,23 @@ def build_benchmarks(conn: sqlite3.Connection) -> dict:
         else:
             # 24_hour
             official_m = float(final_dm) if final_dm else pts[-1][1]
+            official_round = round(official_m, 1)
             last_t, last_d = pts[-1]
+            # Clamp trailing 1-2min sensor overrun (e.g. 86401s) back to 24.0h
+            if DAY_S < last_t <= DAY_S + 120:
+                pts[-1][0] = DAY_S
+                last_t = DAY_S
+            # Rescale tiny over-count laps to official measured 24h distance
+            if official_m < last_d <= official_m * 1.02 and last_d > 0:
+                scale = official_m / last_d
+                pts = [[t, round(d * scale, 1)] for t, d in pts]
+                last_t, last_d = pts[-1]
+            if last_t == DAY_S and abs(official_round - last_d) <= max(100.0, official_round * 0.01):
+                pts[-1][1] = official_round
+                last_d = official_round
             # Close out full-day races cleanly to 24.0h official distance when full day reached
-            if official_m > last_d and last_t < DAY_S and last_t >= 23.0 * 3600:
-                pts.append([DAY_S, round(official_m, 1)])
+            if official_round >= last_d - 0.5 and 22.5 * 3600 <= last_t < DAY_S:
+                pts.append([DAY_S, official_round])
             last_t = pts[-1][0]
             has_24h = (official_m >= 100.0 * MILE_M * 0.99) and (last_t >= 22.5 * 3600)
             final_24h_m = round(official_m, 1) if has_24h else None
@@ -696,7 +732,7 @@ def build_benchmarks(conn: sqlite3.Connection) -> dict:
             "desc": "Compare vs Sorokin 2022 (11:12:13), Bitter 2019 US NR (-0.01%), Bitter 2013 DS CR, Olsson & Pannu",
             "mode": "100mi",
             "target_24h_mi": 173.02,
-            "target_100mi_s": 40753,
+            "target_100mi_s": 40749,
             "benchmark_ids": ["db_1589", "db_1001", "db_1511", "db_25972", "db_25799"],
         },
         {
@@ -705,7 +741,7 @@ def build_benchmarks(conn: sqlite3.Connection) -> dict:
             "desc": "Compare vs Paulson 2026, Jennings 2025 IRL NR, Herron 2017 TH, Herron DS CR & DS Neg Split",
             "mode": "100mi",
             "target_24h_mi": 167.84,
-            "target_100mi_s": 45671,
+            "target_100mi_s": 46937,
             "benchmark_ids": ["db_25800", "db_26156", "db_26246", "db_1063", "db_944"],
         },
         {
@@ -868,6 +904,7 @@ def build_editions(conn: sqlite3.Connection) -> dict:
         loop_m = float(rows[0][7] or 400.0)
         start_date = rows[0][6]
         for idx, (rid, name, country, sex, final_dm, place, _, _, sp_24, sp_100) in enumerate(rows, 1):
+            name = clean_runner_name(name)
             pts = fetch_db_splits(cur, rid)
             if not pts:
                 continue

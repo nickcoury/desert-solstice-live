@@ -10,13 +10,16 @@
   ];
 
   const REF_COLORS = [
-    '#2ec4b6', '#f4c430', '#c084fc', '#e08b4c',
+    '#2ec4b6', '#e879f9', '#c084fc', '#e08b4c',
     '#60a5fa', '#94a3b8', '#fb7185', '#a3e635',
   ];
+
+  const TARGET_LINE_COLOR = '#fde047';
 
   const BASE_LAYOUT = {
     paper_bgcolor: '#171d26',
     plot_bgcolor: '#0f1419',
+    autosize: true,
     font: {
       color: '#e6edf3',
       size: 12,
@@ -87,41 +90,60 @@
     return { tickmode: 'array', tickvals: vals, ticktext: text };
   }
 
+  function interpAtX(xs, ys, targetX) {
+    if (!xs || !xs.length || targetX < xs[0] || targetX > xs[xs.length - 1]) return null;
+    for (let i = 0; i < xs.length; i++) {
+      if (Math.abs(xs[i] - targetX) < 1e-6) return ys[i];
+      if (xs[i] > targetX && i > 0) {
+        const t = (targetX - xs[i - 1]) / (xs[i] - xs[i - 1]);
+        return ys[i - 1] + t * (ys[i] - ys[i - 1]);
+      }
+    }
+    return null;
+  }
+
   function renderForesight(containerId, ctx) {
     const {
-      mode, yMode, targetMi, targetHours, activeRunners,
-      selectedBenchmarks, cohortEnvelope, showEnvelope, normalizeActiveOwn,
+      mode, yMode: rawYMode, targetMi, targetHours, activeRunners,
+      selectedBenchmarks, cohortEnvelope, showEnvelope, scrubHours, wideWidth,
     } = ctx;
+    const yMode = rawYMode === 'relative' ? 'target' : (rawYMode || 'target');
+    const isAbs = yMode === 'absolute';
+    const isShape = yMode === 'shape';
+    const isScrubbing = scrubHours != null && scrubHours < 23.99;
 
     const traces = [];
     const targetVal = mode === '24h' ? targetMi : targetHours;
 
-    // Optional faint background negative/even cohort envelope
+    // Optional faint background negative/even cohort envelope (always shape-centered on 0 or shifted onto Target)
     if (showEnvelope && Array.isArray(cohortEnvelope) && cohortEnvelope.length) {
       for (const env of cohortEnvelope) {
         if (mode === '24h' && !env.has_24h) continue;
-        if (mode === '100mi' && !env.has_100mi) continue;
+        if (mode === '100mi' && (!env.has_100mi || (targetHours < 14.5 && env.t_100mi_s > 15 * 3600))) continue;
         const pts = DSDataEngine.normalizePoints(env, 400);
         const ser = DSDataEngine.computeForesightSeries(pts, {
           mode,
-          yMode,
-          isHistorical: true,
+          yMode: 'shape',
+          useOwnAnchor: true,
           final24hMi: env.final_24h_mi,
           t100miS: env.t_100mi_s,
         });
         if (!ser.x.length) continue;
+        const envY = isAbs
+          ? ser.y.map((v) => (mode === '24h' ? Number((targetMi + v).toFixed(3)) : Number((targetHours - v / 60).toFixed(4))))
+          : ser.y;
         traces.push({
           x: ser.x,
-          y: ser.y,
+          y: envY,
           mode: 'lines',
           type: 'scatter',
           line: {
-            color: (mode === '24h' ? env.band_24h : env.band_100mi) === 'negative' ? '#2ec4b6' : '#f4c430',
+            color: (mode === '24h' ? env.band_24h : env.band_100mi) === 'negative' ? '#2ec4b6' : TARGET_LINE_COLOR,
             width: 1,
           },
           opacity: 0.16,
           name: `${env.name} (${env.year})`,
-          text: ser.hover.map((h) => `<b>${env.name} (${env.year})</b><br>${h}`),
+          text: ser.hover.map((h) => `<b>${env.name} (${env.year}) · Corridor</b><br>${h}`),
           hovertemplate: '%{text}<extra></extra>',
           showlegend: false,
         });
@@ -137,12 +159,14 @@
       const ser = DSDataEngine.computeForesightSeries(pts, {
         mode,
         yMode,
-        isHistorical: true,
+        useOwnAnchor: isShape,
         final24hMi: b.final_24h_mi,
         t100miS: b.t_100mi_s,
+        anchorMi: targetMi,
+        anchorH: targetHours,
       });
       if (!ser.x.length) return;
-      if (mode === '100mi' && yMode === 'absolute') {
+      if (mode === '100mi' && isAbs) {
         ser.y.forEach((v) => allAbsHours.push(v));
       }
       const color = REF_COLORS[idx % REF_COLORS.length];
@@ -165,6 +189,33 @@
         text: ser.hover.map((h) => `<b>${b.name} — ${b.year} ${b.series}</b><br>${h}`),
         hovertemplate: '%{text}<extra></extra>',
       });
+
+      if (isScrubbing) {
+        let dotX = null;
+        if (mode === '24h') {
+          dotX = scrubHours;
+        } else {
+          const dm = DSDataEngine.interpolateDistAtTime(pts, scrubHours * 3600);
+          if (dm != null) dotX = dm / DSDataEngine.MILE_M;
+        }
+        const dotY = dotX != null ? interpAtX(ser.x, ser.y, dotX) : null;
+        if (dotY != null) {
+          const dotProj = interpAtX(ser.x, ser.proj, dotX);
+          const projStr = dotProj != null
+            ? (mode === '24h' ? `${dotProj.toFixed(2)} mi` : DSDataEngine.fmtHoursToHMS(dotProj))
+            : '—';
+          traces.push({
+            x: [Number(dotX.toFixed(3))],
+            y: [Number(dotY.toFixed(3))],
+            mode: 'markers',
+            type: 'scatter',
+            marker: { color, size: 8, symbol: 'circle', line: { color: '#0f1419', width: 1.5 } },
+            showlegend: false,
+            text: [`<b>${b.name} @ ${scrubHours.toFixed(2)}h</b><br>${mode === '24h' ? 'Clock' : 'Mile ' + dotX.toFixed(2)} · On pace for <b>${projStr}</b>`],
+            hovertemplate: '%{text}<extra></extra>',
+          });
+        }
+      }
     });
 
     // Active / live Desert Solstice athletes (solid bold lines + glowing current-point marker)
@@ -173,10 +224,11 @@
       if (!points.length) return;
       const ownFinalMi = runner.final_m ? runner.final_m / DSDataEngine.MILE_M : points[points.length - 1].d_mi;
       const own100S = runner.t_100mi_s || DSDataEngine.interpolateTimeAtDist(points, DSDataEngine.TARGET_100MI_M);
-      const useOwnFinish = normalizeActiveOwn && (
+      const isCompleted = (
         (mode === '24h' && points[points.length - 1].t >= 22.5 * 3600 && ownFinalMi > 100) ||
         (mode === '100mi' && own100S && points[points.length - 1].d_mi >= 99.9)
       );
+      const useOwnFinish = isShape && isCompleted;
 
       const anchorMi = customTargetMi != null ? customTargetMi : targetMi;
       const anchorH = customTargetH != null ? customTargetH : targetHours;
@@ -184,7 +236,7 @@
       const ser = DSDataEngine.computeForesightSeries(points, {
         mode,
         yMode,
-        isHistorical: useOwnFinish,
+        useOwnAnchor: useOwnFinish,
         final24hMi: ownFinalMi,
         t100miS: own100S,
         anchorMi,
@@ -192,7 +244,7 @@
       });
       if (!ser.x.length) return;
 
-      if (mode === '100mi' && yMode === 'absolute') {
+      if (mode === '100mi' && isAbs) {
         ser.y.forEach((v) => allAbsHours.push(v));
       }
 
@@ -230,28 +282,34 @@
       });
     });
 
-    if (mode === '100mi' && yMode === 'absolute') {
+    if (mode === '100mi' && isAbs) {
       allAbsHours.push(targetHours);
     }
 
-    const refY = yMode === 'relative' ? 0 : targetVal;
-    const refLabel = yMode === 'relative'
+    const refY = isAbs ? targetVal : 0;
+    const refLabel = isAbs
       ? (mode === '24h'
-          ? `target / final pace → ${targetMi.toFixed(2)} mi  (above = ahead)`
-          : `target / final pace → ${DSDataEngine.fmtHoursToHMS(targetHours)}  (above = faster)`)
-      : (mode === '24h'
           ? `target → ${targetMi.toFixed(2)} mi`
-          : `target → ${DSDataEngine.fmtHoursToHMS(targetHours)}`);
+          : `target → ${DSDataEngine.fmtHoursToHMS(targetHours)}`)
+      : isShape
+        ? (mode === '24h'
+            ? '0 = own 24h result (completed) / target (active)'
+            : '0 = own 100mi finish (completed) / target (active)')
+        : (mode === '24h'
+            ? `target → ${targetMi.toFixed(2)} mi  (above = ahead)`
+            : `target → ${DSDataEngine.fmtHoursToHMS(targetHours)}  (above = faster)`);
 
     const yAxisCfg = {
-      title: yMode === 'relative'
-        ? (mode === '24h' ? 'Projected − Target / Final Distance (mi, + = ahead)' : 'Target / Final − Projected 100mi Time (min, + = faster)')
-        : (mode === '24h' ? 'Projected 24-Hour Distance (mi)' : 'Projected 100-Mile Finish Time (H:MM)'),
-      zeroline: yMode === 'relative',
+      title: isAbs
+        ? (mode === '24h' ? 'Projected 24-Hour Distance (mi)' : 'Projected 100-Mile Finish Time (H:MM)')
+        : isShape
+          ? (mode === '24h' ? 'Projected − Own Final Distance (mi, 0 at finish)' : 'Own Finish − Projected 100mi Time (min, 0 at 100mi)')
+          : (mode === '24h' ? 'Projected − Target Distance (mi, + = ahead)' : 'Target − Projected 100mi Time (min, + = faster)'),
+      zeroline: !isAbs,
       zerolinecolor: '#5a6b7d',
     };
 
-    if (mode === '100mi' && yMode === 'absolute') {
+    if (mode === '100mi' && isAbs) {
       yAxisCfg.autorange = 'reversed';
       if (allAbsHours.length) {
         const minH = Math.min(...allAbsHours);
@@ -262,45 +320,75 @@
       }
     }
 
-    const layout = makeLayout({
+    const shapes = [
+      {
+        type: 'line',
+        xref: 'paper',
+        x0: 0,
+        x1: 1,
+        y0: refY,
+        y1: refY,
+        line: { color: TARGET_LINE_COLOR, dash: 'longdashdot', width: 2.0 },
+      },
+    ];
+    const annotations = [
+      {
+        xref: 'paper',
+        x: 0.99,
+        y: refY,
+        yref: 'y',
+        xanchor: 'right',
+        yanchor: 'bottom',
+        text: refLabel,
+        showarrow: false,
+        font: { color: TARGET_LINE_COLOR, size: 11 },
+        bgcolor: 'rgba(15, 20, 25, 0.85)',
+      },
+    ];
+
+    if (mode === '24h' && isScrubbing) {
+      shapes.push({
+        type: 'line',
+        xref: 'x',
+        yref: 'paper',
+        x0: scrubHours,
+        x1: scrubHours,
+        y0: 0,
+        y1: 1,
+        line: { color: '#22d3ee', dash: 'dash', width: 1.6 },
+      });
+      annotations.push({
+        x: scrubHours,
+        xref: 'x',
+        y: 0.98,
+        yref: 'paper',
+        xanchor: scrubHours > 19 ? 'right' : 'left',
+        yanchor: 'top',
+        text: `Clock: ${scrubHours.toFixed(2)}h`,
+        showarrow: false,
+        font: { color: '#22d3ee', size: 11 },
+        bgcolor: 'rgba(15, 20, 25, 0.85)',
+      });
+    }
+
+    const layout = makeLayout(Object.assign({
       xaxis: {
         title: mode === '24h' ? 'Elapsed Hours' : 'Miles Covered',
         range: mode === '24h' ? [0, 24.3] : [0, 101.5],
       },
       yaxis: yAxisCfg,
-      shapes: [
-        {
-          type: 'line',
-          xref: 'paper',
-          x0: 0,
-          x1: 1,
-          y0: refY,
-          y1: refY,
-          line: { color: '#f4c430', dash: 'dot', width: 1.8 },
-        },
-      ],
-      annotations: [
-        {
-          xref: 'paper',
-          x: 0.99,
-          y: refY,
-          yref: 'y',
-          xanchor: 'right',
-          yanchor: 'bottom',
-          text: refLabel,
-          showarrow: false,
-          font: { color: '#f4c430', size: 11 },
-          bgcolor: 'rgba(15, 20, 25, 0.85)',
-        },
-      ],
-    });
+      shapes,
+      annotations,
+    }, wideWidth ? { width: wideWidth, autosize: false } : { autosize: true }));
 
     Plotly.react(containerId, traces, layout, PLOT_CFG);
     return traces.length;
   }
 
   function renderCushionAndRequired(cushionId, reqId, ctx) {
-    const { mode, targetMi, targetHours, activeRunners, selectedBenchmarks, normalizeActiveOwn } = ctx;
+    const { mode, yMode: rawYMode, targetMi, targetHours, activeRunners, selectedBenchmarks, scrubHours, wideWidth } = ctx;
+    const isShape = rawYMode === 'shape';
+    const isScrubbing = scrubHours != null && scrubHours < 23.99;
     const cushionTraces = [];
     const reqTraces = [];
     const allReqPaces = [];
@@ -320,17 +408,18 @@
           ? item.t_100mi_s
           : (runner.t_100mi_s || DSDataEngine.interpolateTimeAtDist(points, DSDataEngine.TARGET_100MI_M));
 
-        const useOwn = isBench || (normalizeActiveOwn && (
+        const isCompleted = isBench || (
           (mode === '24h' && points[points.length - 1].t >= 22.5 * 3600) ||
           (mode === '100mi' && own100S && points[points.length - 1].d_mi >= 99.9)
-        ));
+        );
+        const useOwn = isShape && isCompleted;
 
         const anchorMi = !isBench && item.customTargetMi != null ? item.customTargetMi : targetMi;
         const anchorH = !isBench && item.customTargetH != null ? item.customTargetH : targetHours;
 
         const res = DSDataEngine.computeCushionAndRequiredSeries(points, {
           mode,
-          isHistorical: useOwn,
+          useOwnAnchor: useOwn,
           final24hMi: ownFinalMi,
           t100miS: own100S,
           anchorMi,
@@ -378,10 +467,29 @@
       : (targetHours * 3600) / 100.0;
     allReqPaces.push(targetPaceSec);
 
+    const cushionShapes = [{
+      type: 'line', xref: 'paper', x0: 0, x1: 1, y0: 0, y1: 0,
+      line: { color: TARGET_LINE_COLOR, dash: 'longdashdot', width: 1.6 },
+    }];
+    const reqShapes = [{
+      type: 'line', xref: 'paper', x0: 0, x1: 1, y0: targetPaceSec, y1: targetPaceSec,
+      line: { color: TARGET_LINE_COLOR, dash: 'longdashdot', width: 1.6 },
+    }];
+    if (mode === '24h' && isScrubbing) {
+      const clockShape = {
+        type: 'line', xref: 'x', yref: 'paper', x0: scrubHours, x1: scrubHours, y0: 0, y1: 1,
+        line: { color: '#22d3ee', dash: 'dash', width: 1.5 },
+      };
+      cushionShapes.push(clockShape);
+      reqShapes.push(Object.assign({}, clockShape));
+    }
+
+    const sizeOverride = wideWidth ? { width: wideWidth, autosize: false } : { autosize: true };
+
     Plotly.react(
       cushionId,
       cushionTraces,
-      makeLayout({
+      makeLayout(Object.assign({
         xaxis: {
           title: mode === '24h' ? 'Elapsed Hours' : 'Miles Covered',
           range: mode === '24h' ? [0, 24.3] : [0, 101.5],
@@ -391,48 +499,41 @@
             ? 'Distance Banked vs Even-Split Schedule (mi)'
             : 'Minutes Banked vs Even-Split Schedule (min)',
           zeroline: true,
-          zerolinecolor: '#f4c430',
+          zerolinecolor: TARGET_LINE_COLOR,
         },
-        shapes: [{
-          type: 'line', xref: 'paper', x0: 0, x1: 1, y0: 0, y1: 0,
-          line: { color: '#f4c430', dash: 'dot', width: 1.5 },
-        }],
-      }),
+        shapes: cushionShapes,
+      }, sizeOverride)),
       PLOT_CFG
     );
 
-    const yReqCfg = {
+    const rawMinReq = allReqPaces.length ? Math.min(...allReqPaces) : 360;
+    const rawMaxReq = allReqPaces.length ? Math.max(...allReqPaces) : 720;
+    const minReqDisp = Math.max(200, Math.floor(rawMinReq - 20));
+    const maxReqDisp = Math.min(1360, Math.ceil(rawMaxReq + 25));
+    const yReqCfg = Object.assign({
       title: 'Required Closing Pace to Hit Target (min/mi, up = faster)',
-      autorange: 'reversed',
-    };
-    if (allReqPaces.length) {
-      const minP = Math.min(...allReqPaces);
-      const maxP = Math.max(...allReqPaces);
-      Object.assign(yReqCfg, makePaceTicks(minP, maxP));
-    }
+      range: [maxReqDisp, minReqDisp],
+    }, makePaceTicks(minReqDisp, maxReqDisp));
 
     Plotly.react(
       reqId,
       reqTraces,
-      makeLayout({
+      makeLayout(Object.assign({
         xaxis: {
           title: mode === '24h' ? 'Elapsed Hours' : 'Miles Covered',
           range: mode === '24h' ? [0, 24.3] : [0, 101.5],
         },
         yaxis: yReqCfg,
-        shapes: [{
-          type: 'line', xref: 'paper', x0: 0, x1: 1, y0: targetPaceSec, y1: targetPaceSec,
-          line: { color: '#f4c430', dash: 'dot', width: 1.5 },
-        }],
+        shapes: reqShapes,
         annotations: [{
           xref: 'paper', x: 0.99, y: targetPaceSec, yref: 'y',
           xanchor: 'right', yanchor: 'bottom',
           text: `even target pace → ${DSDataEngine.fmtPace(targetPaceSec)}/mi`,
           showarrow: false,
-          font: { color: '#f4c430', size: 11 },
+          font: { color: TARGET_LINE_COLOR, size: 11 },
           bgcolor: 'rgba(15,20,25,0.85)',
         }],
-      }),
+      }, sizeOverride)),
       PLOT_CFG
     );
   }
@@ -440,11 +541,12 @@
   function renderRollingPace(containerId, ctx) {
     const {
       mode, targetMi, targetHours, activeRunners,
-      selectedBenchmarks, paceWindow, paceXAxis,
+      selectedBenchmarks, paceWindow, paceXAxis, wideWidth,
     } = ctx;
 
     const traces = [];
-    const allPaces = [];
+    const movingPaces = [];
+    const pendingStopTraces = [];
     const stopSummary = [];
     const singleMode = activeRunners.length + selectedBenchmarks.length === 1;
 
@@ -461,8 +563,10 @@
 
       const color = isBench ? REF_COLORS[idx % REF_COLORS.length] : LIVE_COLORS[idx % LIVE_COLORS.length];
       const name = isBench ? `${runner.name} '${String(runner.year).slice(-2)}` : `★ ${runner.name}`;
-      res.paceSec.forEach((v) => { if (v > 180 && v < 2400) allPaces.push(v); });
-      res.movingPaceSec.forEach((v) => { if (v > 180 && v < 2400) allPaces.push(v); });
+      res.movingPaceSec.forEach((v) => { if (v > 180 && v < 1500) movingPaces.push(v); });
+      if (!res.isHighRes || singleMode) {
+        res.paceSec.forEach((v) => { if (v > 180 && v < 1320) movingPaces.push(v); });
+      }
 
       if (singleMode && res.isHighRes) {
         traces.push({
@@ -500,17 +604,12 @@
       }
 
       if (res.stopPts.x.length && paceWindow <= 3) {
-        traces.push({
+        pendingStopTraces.push({
           x: res.stopPts.x,
-          y: res.stopPts.y,
-          mode: 'markers',
-          type: 'scatter',
-          marker: { color: '#ef4444', size: 7, symbol: 'diamond' },
+          rawY: res.stopPts.y,
           name: `${name} stops (${res.stopCount})`,
           text: res.stopPts.hover.map((h) => `<b>${name}</b><br>${h}`),
-          hovertemplate: '%{text}<extra></extra>',
         });
-        res.stopPts.y.forEach((v) => { if (v > 180 && v < 2400) allPaces.push(v); });
       }
 
       if (res.isHighRes) {
@@ -528,26 +627,42 @@
     const targetPaceSec = mode === '24h'
       ? DSDataEngine.DAY_S / targetMi
       : (targetHours * 3600) / 100.0;
-    allPaces.push(targetPaceSec);
+    movingPaces.push(targetPaceSec);
 
-    const minP = allPaces.length ? Math.min(...allPaces) : 360;
-    const maxP = allPaces.length ? Math.max(...allPaces) : 720;
+    const minP = movingPaces.length ? Math.min(...movingPaces) : 360;
+    const maxP = movingPaces.length ? Math.max(...movingPaces) : 720;
+    const minDisp = Math.max(220, Math.floor(minP - 20));
+    const maxDisp = Math.min(1320, Math.ceil(Math.max(maxP + 25, targetPaceSec + 45)));
+
+    for (const st of pendingStopTraces) {
+      traces.push({
+        x: st.x,
+        y: st.rawY.map((v) => Math.min(v, maxDisp - 8)),
+        mode: 'markers',
+        type: 'scatter',
+        marker: { color: '#ef4444', size: 7, symbol: 'diamond' },
+        name: st.name,
+        text: st.text,
+        hovertemplate: '%{text}<extra></extra>',
+      });
+    }
+
     const yCfg = Object.assign(
-      { title: 'Pace (min/mi, up = faster)', autorange: 'reversed' },
-      makePaceTicks(minP, Math.min(maxP, 1800))
+      { title: 'Pace (min/mi, up = faster)', range: [maxDisp, minDisp] },
+      makePaceTicks(minDisp, maxDisp)
     );
 
     Plotly.react(
       containerId,
       traces,
-      makeLayout({
+      makeLayout(Object.assign({
         xaxis: { title: paceXAxis === 'hours' ? 'Elapsed Hours' : 'Miles Covered' },
         yaxis: yCfg,
         shapes: [{
           type: 'line', xref: 'paper', x0: 0, x1: 1, y0: targetPaceSec, y1: targetPaceSec,
-          line: { color: '#f4c430', dash: 'dot', width: 1.5 },
+          line: { color: TARGET_LINE_COLOR, dash: 'longdashdot', width: 1.6 },
         }],
-      }),
+      }, wideWidth ? { width: wideWidth, autosize: false } : { autosize: true })),
       PLOT_CFG
     );
 
@@ -555,7 +670,8 @@
   }
 
   function renderMilestoneTable(containerEl, ctx) {
-    const { activeRunners, selectedBenchmarks } = ctx;
+    const { activeRunners, selectedBenchmarks, scrubHours } = ctx;
+    const isTruncated = scrubHours != null && scrubHours < 23.99;
     const rows = [];
 
     for (const item of activeRunners) {
@@ -563,7 +679,7 @@
       rows.push({
         label: `★ ${item.runner.name} (${ctx.editionYear})`,
         meta: `#${item.runner.bib || '?'} · ${item.runner.country || ''} ${item.runner.sex || ''}`.trim(),
-        ms: DSDataEngine.computeMilestones(item.points, item.runner),
+        ms: DSDataEngine.computeMilestones(item.points, item.runner, isTruncated),
         isLive: true,
       });
     }

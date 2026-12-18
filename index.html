@@ -6,7 +6,7 @@
   <meta name="color-scheme" content="dark">
   <title>Desert Solstice Live — Pacing &amp; Record Watch</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Ccircle cx='32' cy='32' r='28' fill='%230f1419' stroke='%232ec4b6' stroke-width='6'/%3E%3Cpath d='M16 42 L28 36 L38 24 L48 16' fill='none' stroke='%23f4c430' stroke-width='5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
-  <link rel="stylesheet" href="css/style.css?v=1">
+  <link rel="stylesheet" href="css/style.css?v=2">
   <script src="lib/plotly.min.js"></script>
 </head>
 <body>
@@ -64,10 +64,6 @@
           <button type="button" id="btnPlayReplay" class="btn-small" title="Animate race progression">▶ Play</button>
           <button type="button" id="btnSnapLive" class="btn-small" title="Jump to full / live data">LIVE</button>
         </div>
-        <label class="inline-check" id="wrapNormalizeOwn">
-          <input type="checkbox" id="chkNormalizeOwn">
-          <span>Normalize finished DS runners to own result</span>
-        </label>
       </div>
     </div>
 
@@ -156,17 +152,18 @@
               <div>
                 <h3 id="foresightTitle">Foresight — Projected Finish vs Target / Historical Shape</h3>
                 <p id="foresightNote" class="note">
-                  Average pace from gun up to each point, projected to finish. Active DS athletes are measured vs Target; historical lines are shown vs their own finish (above 0 = faster early, below 0 = conservative negative-split opening).
+                  Average pace from gun up to each point, projected to finish. Projected finish vs Target baseline (0 = Target). Every runner and benchmark is measured against the same Target.
                 </p>
               </div>
               <div class="chart-tools">
                 <div class="seg-mini" role="group" aria-label="Y-axis mode">
-                  <button type="button" id="yModeRel" class="ymode-btn active" data-ymode="relative">Relative (0 = On Pace)</button>
-                  <button type="button" id="yModeAbs" class="ymode-btn" data-ymode="absolute">Absolute Finish</button>
+                  <button type="button" id="yModeTarget" class="ymode-btn active" data-ymode="target">Vs Target (±)</button>
+                  <button type="button" id="yModeAbs" class="ymode-btn" data-ymode="absolute">Absolute</button>
+                  <button type="button" id="yModeShape" class="ymode-btn" data-ymode="shape">Shape (Own = 0)</button>
                 </div>
                 <label class="inline-check">
-                  <input type="checkbox" id="chkCohortEnvelope" checked>
-                  <span>Neg/Even Cohort Backdrop</span>
+                  <input type="checkbox" id="chkCohortEnvelope">
+                  <span>Neg/Even Corridor</span>
                 </label>
                 <button type="button" id="btnWideForesight" class="btn-small">↔ Wide mode</button>
               </div>
@@ -263,9 +260,9 @@
     </form>
   </dialog>
 
-  <script src="js/data-engine.js?v=1"></script>
-  <script src="js/live-client.js?v=1"></script>
-  <script src="js/charts.js?v=1"></script>
-  <script src="js/app.js?v=1"></script>
+  <script src="js/data-engine.js?v=2"></script>
+  <script src="js/live-client.js?v=2"></script>
+  <script src="js/charts.js?v=2"></script>
+  <script src="js/app.js?v=2"></script>
 </body>
 </html>
