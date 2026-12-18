@@ -161,9 +161,16 @@
       params.get('ref').split(',').filter((id) => state.benchById.has(id)).forEach((id) => state.selectedBenchIds.add(id));
     }
 
-    // Default curated view on first visit with no URL params
-    if (!params.toString() && state.selectedBenchIds.size === 0) {
-      applyStoryPreset('mens_24h_records', false);
+    // Default curated view on first visit when no explicit trace/edition URL params are present
+    const hasExplicitTraces = params.has('ref') || params.has('ds') || params.has('event');
+    if (!hasExplicitTraces && state.selectedBenchIds.size === 0) {
+      applyStoryPreset(state.mode === '100mi' ? 'mens_100mi_records' : 'mens_24h_records', false);
+      if (params.get('t24') && isFinite(Number(params.get('t24')))) {
+        state.target24hMi = Number(params.get('t24'));
+      }
+      if (params.get('t100') && isFinite(Number(params.get('t100')))) {
+        state.target100miS = Number(params.get('t100'));
+      }
     }
   }
 
