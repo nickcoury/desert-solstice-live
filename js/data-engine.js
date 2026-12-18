@@ -169,73 +169,96 @@
     const useOwnAnchor = opts.useOwnAnchor != null ? !!opts.useOwnAnchor : !!opts.isHistorical;
 
     if (!points || !points.length) {
-      return { x: [], y: [], proj: [], hover: [] };
+      return { x: [], y: [], gap: [], actual: [], hover: [] };
     }
 
     if (mode === '24h') {
       const anchorMi = useOwnAnchor ? Number(opts.final24hMi) : Number(opts.anchorMi);
       if (!anchorMi || !isFinite(anchorMi)) {
-        return { x: [], y: [], proj: [], hover: [] };
+        return { x: [], y: [], gap: [], actual: [], hover: [] };
       }
-      const lastT = points[points.length - 1].t;
-      const minT = lastT >= 900 ? 900 : 0;
+      const evenPaceSec = DAY_S / anchorMi;
       const x = [];
       const y = [];
-      const proj = [];
+      const gap = [];
+      const actual = [];
       const hover = [];
+      if (points[0].t > 0) {
+        x.push(0);
+        y.push(0);
+        gap.push(0);
+        actual.push(0);
+        hover.push(
+          `0.00h (0:00:00)<br>` +
+          `Start · Even target pace: <b>${fmtPace(evenPaceSec)}/mi</b> (${anchorMi.toFixed(2)} mi / 24h)`
+        );
+      }
       for (const p of points) {
-        if (p.t < minT || p.t <= 0 || p.d_mi <= 0) continue;
+        if (p.t <= 0 || p.d_mi < 0) continue;
         const th = p.t / 3600;
-        const projMi = p.d_mi * (DAY_S / p.t);
-        const valY = yMode === 'absolute' ? projMi : projMi - anchorMi;
-        const delta = projMi - anchorMi;
-        const avgPace = p.t / p.d_mi;
+        const schedMi = anchorMi * (p.t / DAY_S);
+        const gapMi = p.d_mi - schedMi;
+        const valY = yMode === 'absolute' ? p.d_mi : gapMi;
+        const avgPace = p.d_mi > 0 ? p.t / p.d_mi : evenPaceSec;
         x.push(Number(th.toFixed(4)));
         y.push(Number(valY.toFixed(3)));
-        proj.push(Number(projMi.toFixed(3)));
+        gap.push(Number(gapMi.toFixed(3)));
+        actual.push(Number(p.d_mi.toFixed(3)));
         hover.push(
           `${th.toFixed(2)}h (${fmtHMS(p.t)})<br>` +
           `Distance: <b>${p.d_mi.toFixed(2)} mi</b> (${(p.d_m / 1000).toFixed(2)} km)<br>` +
-          `Avg pace: <b>${fmtPace(avgPace)}/mi</b><br>` +
-          `On pace for: <b>${projMi.toFixed(2)} mi</b> (${delta >= 0 ? '+' : ''}${delta.toFixed(2)} mi vs ${anchorMi.toFixed(2)}${useOwnAnchor ? ' own' : ''})`
+          `Target pace @ ${th.toFixed(2)}h: ${schedMi.toFixed(2)} mi (${fmtPace(evenPaceSec)}/mi)<br>` +
+          `Ahead / Behind: <b>${gapMi >= 0 ? '+' : ''}${gapMi.toFixed(2)} mi</b> vs ${anchorMi.toFixed(2)}${useOwnAnchor ? ' own avg' : ' target'}<br>` +
+          `Avg pace so far: ${fmtPace(avgPace)}/mi`
         );
       }
-      return { x, y, proj, hover };
+      return { x, y, gap, actual, hover };
     }
 
     // 100-mile mode
     const pts100 = sliceTo100Miles(points);
-    if (!pts100.length) return { x: [], y: [], proj: [], hover: [] };
+    if (!pts100.length) return { x: [], y: [], gap: [], actual: [], hover: [] };
     const anchorH = useOwnAnchor
       ? Number(opts.t100miS) / 3600
       : Number(opts.anchorH);
     if (!anchorH || !isFinite(anchorH)) {
-      return { x: [], y: [], proj: [], hover: [] };
+      return { x: [], y: [], gap: [], actual: [], hover: [] };
     }
-    const maxMi = pts100[pts100.length - 1].d_mi;
-    const minMi = maxMi >= 1.0 ? 1.0 : 0.0;
+    const evenPaceSec = (anchorH * 3600) / 100.0;
     const x = [];
     const y = [];
-    const proj = [];
+    const gap = [];
+    const actual = [];
     const hover = [];
+    if (pts100[0].d_mi > 0) {
+      x.push(0);
+      y.push(0);
+      gap.push(0);
+      actual.push(0);
+      hover.push(
+        `Mile <b>0.00</b> · 0:00:00<br>` +
+        `Start · Even target pace: <b>${fmtPace(evenPaceSec)}/mi</b> (${fmtHoursToHMS(anchorH)} / 100mi)`
+      );
+    }
     for (const p of pts100) {
-      if (p.d_mi < minMi || p.d_mi <= 0 || p.t <= 0) continue;
+      if (p.d_mi <= 0 || p.t <= 0) continue;
       const th = p.t / 3600;
-      const projH = th * (100.0 / p.d_mi);
-      // Relative: (anchorH - projH) * 60 => positive minutes means FASTER / AHEAD of target
-      const deltaMin = (anchorH - projH) * 60.0;
-      const valY = yMode === 'absolute' ? projH : deltaMin;
+      const schedH = anchorH * (p.d_mi / 100.0);
+      const gapMin = (schedH - th) * 60.0;
+      const valY = yMode === 'absolute' ? th : gapMin;
       const avgPace = p.t / p.d_mi;
       x.push(Number(p.d_mi.toFixed(3)));
       y.push(Number(valY.toFixed(3)));
-      proj.push(Number(projH.toFixed(4)));
+      gap.push(Number(gapMin.toFixed(3)));
+      actual.push(Number(th.toFixed(4)));
       hover.push(
         `Mile <b>${p.d_mi.toFixed(2)}</b> · ${fmtHMS(p.t)}<br>` +
-        `Avg pace: <b>${fmtPace(avgPace)}/mi</b><br>` +
-        `On pace for: <b>${fmtHoursToHMS(projH)}</b> (${deltaMin >= 0 ? '+' : ''}${deltaMin.toFixed(1)} min vs ${fmtHoursToHMS(anchorH)}${useOwnAnchor ? ' own' : ''})`
+        `Target schedule @ ${p.d_mi.toFixed(1)} mi: ${fmtHoursToHMS(schedH)} (${fmtPace(evenPaceSec)}/mi)<br>` +
+        `Ahead / Behind: <b>${gapMin >= 0 ? '+' : ''}${gapMin.toFixed(1)} min</b> vs ${fmtHoursToHMS(anchorH)}${useOwnAnchor ? ' own avg' : ' target'}<br>` +
+        `Avg pace so far: ${fmtPace(avgPace)}/mi`
       );
     }
-    return { x, y, proj, hover };
+    return { x, y, gap, actual, hover };
   }
 
   function computeCushionAndRequiredSeries(points, opts) {
@@ -257,6 +280,19 @@
       const requiredPace = [];
       const hoverCushion = [];
       const hoverReq = [];
+      if (points[0].t > 0) {
+        x.push(0);
+        cushion.push(0);
+        requiredPace.push(evenTargetPace >= 220 && evenTargetPace <= maxReqDisplay ? Number(evenTargetPace.toFixed(1)) : null);
+        hoverCushion.push(
+          `0.00h · 0.00 mi<br>` +
+          `Start · Even-split target: 0.00 mi<br>` +
+          `Banked cushion: <b>+0.00 mi</b>`
+        );
+        hoverReq.push(
+          `0.00h · Need <b>${fmtPace(evenTargetPace)}/mi</b> over ${anchorMi.toFixed(1)} mi (24.0h left)`
+        );
+      }
       for (const p of points) {
         if (p.t <= 0) continue;
         const th = p.t / 3600;
@@ -306,6 +342,19 @@
     const requiredPace = [];
     const hoverCushion = [];
     const hoverReq = [];
+    if (pts100.length && pts100[0].d_mi > 0) {
+      x.push(0);
+      cushion.push(0);
+      requiredPace.push(evenTargetPace >= 220 && evenTargetPace <= maxReqDisplay ? Number(evenTargetPace.toFixed(1)) : null);
+      hoverCushion.push(
+        `Mile 0.00 · 0:00:00<br>` +
+        `Start · Even-split schedule: 0:00:00<br>` +
+        `Time banked: <b>+0.0 min</b>`
+      );
+      hoverReq.push(
+        `Mile 0.0 · Need <b>${fmtPace(evenTargetPace)}/mi</b> over 100.0 mi (${fmtHoursToHMS(anchorH)} left)`
+      );
+    }
     for (const p of pts100) {
       if (p.d_mi <= 0 || p.t <= 0) continue;
       const th = p.t / 3600;
@@ -602,7 +651,8 @@
       const projMi = last.d_mi * (DAY_S / last.t);
       const deltaMi = projMi - anchorMi;
       const th = last.t / 3600;
-      const bankMi = last.d_mi - anchorMi * (th / 24.0);
+      const schedMi = anchorMi * (th / 24.0);
+      const bankMi = last.d_mi - schedMi;
       const remH = Math.max(0, 24.0 - th);
       const remMi = anchorMi - last.d_mi;
       const reqPace = remH > 0.05 && remMi > 0.05 ? (remH * 3600) / remMi : null;
@@ -617,6 +667,7 @@
         lastSegPace: lastSeg,
         projMi,
         deltaMi,
+        schedMi,
         bankMi,
         reqPace,
         stoppedEarly,
@@ -631,7 +682,8 @@
     const th = cur.t / 3600;
     const projH = th * (100.0 / cur.d_mi);
     const deltaMin = (anchorH - projH) * 60.0;
-    const bankMin = (anchorH * (cur.d_mi / 100.0) - th) * 60.0;
+    const schedH = anchorH * (cur.d_mi / 100.0);
+    const bankMin = (schedH - th) * 60.0;
     const remMi = Math.max(0, 100.0 - cur.d_mi);
     const remH = anchorH - th;
     const reqPace = remMi > 0.1 && remH > 0.01 ? (remH * 3600) / remMi : null;
@@ -648,6 +700,7 @@
       lastSegPace: lastSeg,
       projH,
       deltaMin,
+      schedH,
       bankMin,
       reqPace,
       finished100,

@@ -130,7 +130,11 @@
         });
         if (!ser.x.length) continue;
         const envY = isAbs
-          ? ser.y.map((v) => (mode === '24h' ? Number((targetMi + v).toFixed(3)) : Number((targetHours - v / 60).toFixed(4))))
+          ? ser.y.map((v, i) => (
+              mode === '24h'
+                ? Number((targetMi * (ser.x[i] / 24.0) + v).toFixed(3))
+                : Number((targetHours * (ser.x[i] / 100.0) - v / 60.0).toFixed(4))
+            ))
           : ser.y;
         traces.push({
           x: ser.x,
@@ -200,10 +204,16 @@
         }
         const dotY = dotX != null ? interpAtX(ser.x, ser.y, dotX) : null;
         if (dotY != null) {
-          const dotProj = interpAtX(ser.x, ser.proj, dotX);
-          const projStr = dotProj != null
-            ? (mode === '24h' ? `${dotProj.toFixed(2)} mi` : DSDataEngine.fmtHoursToHMS(dotProj))
+          const dotGap = interpAtX(ser.x, ser.gap, dotX);
+          const dotAct = interpAtX(ser.x, ser.actual, dotX);
+          const gapStr = dotGap != null
+            ? (mode === '24h'
+                ? `${dotGap >= 0 ? '+' : ''}${dotGap.toFixed(2)} mi vs target pace`
+                : `${dotGap >= 0 ? '+' : ''}${dotGap.toFixed(1)} min vs target pace`)
             : '—';
+          const actStr = dotAct != null
+            ? (mode === '24h' ? `${dotAct.toFixed(2)} mi` : `Mile ${dotX.toFixed(2)} in ${DSDataEngine.fmtHoursToHMS(dotAct)}`)
+            : (mode === '24h' ? `${dotX.toFixed(2)}h` : `Mile ${dotX.toFixed(2)}`);
           traces.push({
             x: [Number(dotX.toFixed(3))],
             y: [Number(dotY.toFixed(3))],
@@ -211,7 +221,7 @@
             type: 'scatter',
             marker: { color, size: 8, symbol: 'circle', line: { color: '#0f1419', width: 1.5 } },
             showlegend: false,
-            text: [`<b>${b.name} @ ${scrubHours.toFixed(2)}h</b><br>${mode === '24h' ? 'Clock' : 'Mile ' + dotX.toFixed(2)} · On pace for <b>${projStr}</b>`],
+            text: [`<b>${b.name} @ ${scrubHours.toFixed(2)}h</b><br>${actStr} · <b>${gapStr}</b>`],
             hovertemplate: '%{text}<extra></extra>',
           });
         }
@@ -250,10 +260,11 @@
 
       const color = LIVE_COLORS[idx % LIVE_COLORS.length];
       const lastIdx = ser.x.length - 1;
-      const curProj = mode === '24h'
-        ? `${ser.proj[lastIdx].toFixed(2)} mi`
-        : DSDataEngine.fmtHoursToHMS(ser.proj[lastIdx]);
-      const label = `★ ${runner.name} (proj ${curProj})`;
+      const curGap = ser.gap[lastIdx];
+      const curStat = mode === '24h'
+        ? `${ser.actual[lastIdx].toFixed(1)} mi, ${curGap >= 0 ? '+' : ''}${curGap.toFixed(2)} mi`
+        : `${ser.x[lastIdx] >= 99.99 ? DSDataEngine.fmtHoursToHMS(ser.actual[lastIdx]) : ser.x[lastIdx].toFixed(1) + ' mi'}, ${curGap >= 0 ? '+' : ''}${curGap.toFixed(1)} min`;
+      const label = `★ ${runner.name} (${curStat})`;
 
       traces.push({
         x: ser.x,
@@ -286,64 +297,88 @@
       allAbsHours.push(targetHours);
     }
 
-    const refY = isAbs ? targetVal : 0;
+    const paceTag = mode === '24h'
+      ? DSDataEngine.fmtPace(DSDataEngine.DAY_S / targetMi)
+      : DSDataEngine.fmtPace((targetHours * 3600) / 100.0);
+
     const refLabel = isAbs
       ? (mode === '24h'
-          ? `target → ${targetMi.toFixed(2)} mi`
-          : `target → ${DSDataEngine.fmtHoursToHMS(targetHours)}`)
+          ? `target schedule → ${targetMi.toFixed(2)} mi (${paceTag}/mi)`
+          : `target schedule → ${DSDataEngine.fmtHoursToHMS(targetHours)} (${paceTag}/mi)`)
       : isShape
         ? (mode === '24h'
-            ? '0 = own 24h result (completed) / target (active)'
-            : '0 = own 100mi finish (completed) / target (active)')
+            ? '0 = own 24h avg pace (completed) / target pace (active)'
+            : '0 = own 100mi avg pace (completed) / target pace (active)')
         : (mode === '24h'
-            ? `target → ${targetMi.toFixed(2)} mi  (above = ahead)`
-            : `target → ${DSDataEngine.fmtHoursToHMS(targetHours)}  (above = faster)`);
+            ? `target pace → ${targetMi.toFixed(2)} mi (${paceTag}/mi · above = ahead)`
+            : `target pace → ${DSDataEngine.fmtHoursToHMS(targetHours)} (${paceTag}/mi · above = ahead)`);
 
     const yAxisCfg = {
       title: isAbs
-        ? (mode === '24h' ? 'Projected 24-Hour Distance (mi)' : 'Projected 100-Mile Finish Time (H:MM)')
+        ? (mode === '24h' ? 'Cumulative Distance (mi)' : 'Elapsed Time (H:MM, below schedule = faster)')
         : isShape
-          ? (mode === '24h' ? 'Projected − Own Final Distance (mi, 0 at finish)' : 'Own Finish − Projected 100mi Time (min, 0 at 100mi)')
-          : (mode === '24h' ? 'Projected − Target Distance (mi, + = ahead)' : 'Target − Projected 100mi Time (min, + = faster)'),
+          ? (mode === '24h' ? 'Miles Ahead / Behind Own 24h Avg Pace (0 at start & finish)' : 'Minutes Ahead / Behind Own 100mi Avg Pace (0 at start & finish)')
+          : (mode === '24h' ? 'Miles Ahead / Behind Target Pace (mi, + = ahead)' : 'Minutes Ahead / Behind Target Pace (min, + = ahead)'),
       zeroline: !isAbs,
       zerolinecolor: '#5a6b7d',
     };
 
     if (mode === '100mi' && isAbs) {
-      yAxisCfg.autorange = 'reversed';
-      if (allAbsHours.length) {
-        const minH = Math.min(...allAbsHours);
-        const maxH = Math.max(...allAbsHours);
-        if (isFinite(minH) && isFinite(maxH) && maxH > minH) {
-          Object.assign(yAxisCfg, makeHourTicks(minH, maxH));
-        }
+      const maxH = allAbsHours.length ? Math.max(...allAbsHours, targetHours) : targetHours;
+      if (isFinite(maxH) && maxH > 0) {
+        Object.assign(yAxisCfg, makeHourTicks(0, maxH));
       }
     }
 
+    const endX = mode === '24h' ? 24 : 100;
     const shapes = [
-      {
-        type: 'line',
-        xref: 'paper',
-        x0: 0,
-        x1: 1,
-        y0: refY,
-        y1: refY,
-        line: { color: TARGET_LINE_COLOR, dash: 'longdashdot', width: 2.0 },
-      },
+      isAbs
+        ? {
+            type: 'line',
+            xref: 'x',
+            yref: 'y',
+            x0: 0,
+            x1: endX,
+            y0: 0,
+            y1: targetVal,
+            line: { color: TARGET_LINE_COLOR, dash: 'longdashdot', width: 2.0 },
+          }
+        : {
+            type: 'line',
+            xref: 'paper',
+            x0: 0,
+            x1: 1,
+            y0: 0,
+            y1: 0,
+            line: { color: TARGET_LINE_COLOR, dash: 'longdashdot', width: 2.0 },
+          },
     ];
     const annotations = [
-      {
-        xref: 'paper',
-        x: 0.99,
-        y: refY,
-        yref: 'y',
-        xanchor: 'right',
-        yanchor: 'bottom',
-        text: refLabel,
-        showarrow: false,
-        font: { color: TARGET_LINE_COLOR, size: 11 },
-        bgcolor: 'rgba(15, 20, 25, 0.85)',
-      },
+      isAbs
+        ? {
+            xref: 'x',
+            x: endX,
+            y: targetVal,
+            yref: 'y',
+            xanchor: 'right',
+            yanchor: 'bottom',
+            text: refLabel,
+            showarrow: false,
+            font: { color: TARGET_LINE_COLOR, size: 11 },
+            bgcolor: 'rgba(15, 20, 25, 0.85)',
+          }
+        : {
+            xref: 'paper',
+            x: 0.99,
+            y: 0,
+            yref: 'y',
+            xanchor: 'right',
+            yanchor: 'bottom',
+            text: refLabel,
+            showarrow: false,
+            font: { color: TARGET_LINE_COLOR, size: 11 },
+            bgcolor: 'rgba(15, 20, 25, 0.85)',
+          },
     ];
 
     if (mode === '24h' && isScrubbing) {

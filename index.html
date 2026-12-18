@@ -140,7 +140,7 @@
 
       <div class="tabs-shell">
         <div class="viz-tablist" role="tablist" focusgroup="tablist nomemory" aria-label="Commentary visualizations">
-          <button type="button" role="tab" id="tab-foresight" aria-selected="true" focusgroupstart data-viz="foresight">1 · Foresight (Ahead / Behind Target)</button>
+          <button type="button" role="tab" id="tab-foresight" aria-selected="true" focusgroupstart data-viz="foresight">1 · Pacing vs Target (Ahead / Behind)</button>
           <button type="button" role="tab" id="tab-cushion" aria-selected="false" data-viz="cushion">2 · Banked Cushion &amp; Required Pace</button>
           <button type="button" role="tab" id="tab-pace" aria-selected="false" data-viz="pace">3 · Rolling Pace &amp; Pit Stops</button>
           <button type="button" role="tab" id="tab-milestones" aria-selected="false" data-viz="milestones">4 · Milestone Splits</button>
@@ -150,9 +150,9 @@
           <div class="card">
             <div class="card-head">
               <div>
-                <h3 id="foresightTitle">Foresight — Projected Finish vs Target / Historical Shape</h3>
+                <h3 id="foresightTitle">Pacing vs Target — Ahead / Behind Target Pace</h3>
                 <p id="foresightNote" class="note">
-                  Average pace from gun up to each point, projected to finish. Projected finish vs Target baseline (0 = Target). Every runner and benchmark is measured against the same Target.
+                  Miles (24h) or minutes (100mi) ahead (+) or behind (−) an even-paced runner on Target schedule from the gun. Starts at 0; positive splits arch up then bend down, negative splits dip below 0 early then climb.
                 </p>
               </div>
               <div class="chart-tools">
@@ -260,9 +260,9 @@
     </form>
   </dialog>
 
-  <script src="js/data-engine.js?v=2"></script>
-  <script src="js/live-client.js?v=2"></script>
-  <script src="js/charts.js?v=2"></script>
-  <script src="js/app.js?v=3"></script>
+  <script src="js/data-engine.js?v=4"></script>
+  <script src="js/live-client.js?v=4"></script>
+  <script src="js/charts.js?v=4"></script>
+  <script src="js/app.js?v=4"></script>
 </body>
 </html>

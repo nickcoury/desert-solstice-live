@@ -347,11 +347,11 @@
     const foresightNote = document.getElementById('foresightNote');
     if (foresightNote) {
       if (state.yMode === 'absolute') {
-        foresightNote.textContent = 'Projected 24h distance or 100mi finish time on the absolute scale, compared directly against the yellow Target line.';
+        foresightNote.textContent = 'Cumulative distance (24h) or elapsed time (100mi) from 0 vs the yellow diagonal even-pace Target schedule.';
       } else if (state.yMode === 'shape') {
-        foresightNote.textContent = 'Completed races normalized to 0 at their own finish to compare early-vs-late pacing shapes (+ = positive split, − = negative split); active racers compare vs Target.';
+        foresightNote.textContent = 'Ahead (+) or behind (−) each completed runner\'s own even average pace (0 at both 0h and finish); active racers compare vs Target pace.';
       } else {
-        foresightNote.textContent = 'Projected finish vs Target baseline (0 = Target). Every runner and benchmark is measured against the same Target.';
+        foresightNote.textContent = 'Miles (24h) or minutes (100mi) ahead (+) or behind (−) an even-paced runner on Target schedule from the gun. Starts at 0; positive splits arch up then bend down, negative splits dip below 0 early then climb.';
       }
     }
 
@@ -547,8 +547,8 @@
           const sub = sum.stoppedEarly
             ? `Stopped @ ${sum.stoppedAtH.toFixed(1)}h`
             : (state.mode === '24h'
-                ? `proj ${sum.projMi.toFixed(1)} mi`
-                : `proj ${DSDataEngine.fmtHoursToHMS(sum.projH)}`);
+                ? `${sum.bankMi >= 0 ? '+' : ''}${sum.bankMi.toFixed(1)} mi vs tgt`
+                : `${sum.bankMin >= 0 ? '+' : ''}${sum.bankMin.toFixed(1)}m vs tgt`);
           rightHtml = `<span class="item-mark">${mark}</span><span>${sub}</span>`;
         } else {
           const pbs = state.pbByEntrantPid.get(pid) || [];
@@ -757,13 +757,16 @@
     });
 
     const renderKpiCard = (title, color, s, extraSub = '') => {
-      const deltaTxt = state.mode === '24h'
-        ? `${s.deltaMi >= 0 ? '+' : ''}${s.deltaMi.toFixed(2)} mi`
-        : `${s.deltaMin >= 0 ? '+' : ''}${s.deltaMin.toFixed(1)} min`;
-      const isAhead = state.mode === '24h' ? s.deltaMi >= 0 : s.deltaMin >= 0;
+      const isAhead = state.mode === '24h' ? s.bankMi >= 0 : s.bankMin >= 0;
       const bankTxt = state.mode === '24h'
         ? `${s.bankMi >= 0 ? '+' : ''}${s.bankMi.toFixed(2)} mi`
         : `${s.bankMin >= 0 ? '+' : ''}${s.bankMin.toFixed(1)} min`;
+      const schedTxt = state.mode === '24h'
+        ? `${s.schedMi.toFixed(2)} mi`
+        : DSDataEngine.fmtHoursToHMS(s.schedH);
+      const projTxt = state.mode === '24h'
+        ? (s.elapsedS < 1800 ? '— (<30m)' : `${s.projMi.toFixed(2)} mi`)
+        : (s.distMi < 3.0 ? '— (<3mi)' : DSDataEngine.fmtHoursToHMS(s.projH));
       const statusSub = s.stoppedEarly
         ? `Stopped @ ${s.stoppedAtH.toFixed(1)}h`
         : `${DSDataEngine.fmtHMS(s.elapsedS)} · ${s.distMi.toFixed(2)} mi`;
@@ -776,16 +779,16 @@
           </div>
           <div class="kpi-grid">
             <div class="kpi-metric">
-              <div class="k">On Pace For</div>
-              <div class="v">${state.mode === '24h' ? s.projMi.toFixed(2) + ' mi' : DSDataEngine.fmtHoursToHMS(s.projH)}</div>
-            </div>
-            <div class="kpi-metric">
-              <div class="k">Vs Target</div>
-              <div class="v ${isAhead ? 'ahead' : 'behind'}">${deltaTxt}</div>
-            </div>
-            <div class="kpi-metric">
-              <div class="k">Banked</div>
+              <div class="k">Vs Target Pace</div>
               <div class="v ${isAhead ? 'ahead' : 'behind'}">${bankTxt}</div>
+            </div>
+            <div class="kpi-metric">
+              <div class="k">${state.mode === '24h' ? 'Target @ Clock' : 'Target @ Mile'}</div>
+              <div class="v">${schedTxt}</div>
+            </div>
+            <div class="kpi-metric">
+              <div class="k">On Pace For</div>
+              <div class="v">${projTxt}</div>
             </div>
             <div class="kpi-metric">
               <div class="k">Avg Pace</div>
