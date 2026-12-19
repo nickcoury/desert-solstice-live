@@ -6,7 +6,7 @@
   <meta name="color-scheme" content="dark">
   <title>Desert Solstice Live — Broadcast Pacing Console</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Ccircle cx='32' cy='32' r='28' fill='%230b0f15' stroke='%232ec4b6' stroke-width='6'/%3E%3Cpath d='M16 42 L28 36 L38 24 L48 16' fill='none' stroke='%23fde047' stroke-width='5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
-  <link rel="stylesheet" href="css/style.css?v=5">
+  <link rel="stylesheet" href="css/style.css?v=6">
   <script src="lib/plotly.min.js"></script>
 </head>
 <body>
@@ -26,30 +26,31 @@
     </div>
 
     <div class="viz-tablist" role="tablist" focusgroup="tablist nomemory" aria-label="Broadcast visualizations">
-      <button type="button" role="tab" id="tab-foresight" aria-selected="true" focusgroupstart data-viz="foresight"><span class="kbd-mini">1</span> Pacing vs Target</button>
-      <button type="button" role="tab" id="tab-cushion" aria-selected="false" data-viz="cushion"><span class="kbd-mini">2</span> Cushion &amp; Req</button>
-      <button type="button" role="tab" id="tab-pace" aria-selected="false" data-viz="pace"><span class="kbd-mini">3</span> Rolling Pace</button>
-      <button type="button" role="tab" id="tab-milestones" aria-selected="false" data-viz="milestones"><span class="kbd-mini">4</span> Splits</button>
+      <button type="button" role="tab" id="tab-foresight" aria-selected="true" focusgroupstart data-viz="foresight"><span class="kbd-mini">1</span> <span class="lbl-desktop">Pacing vs Target</span><span class="lbl-mobile">Pacing</span></button>
+      <button type="button" role="tab" id="tab-cushion" aria-selected="false" data-viz="cushion"><span class="kbd-mini">2</span> <span class="lbl-desktop">Cushion &amp; Req</span><span class="lbl-mobile">Cushion</span></button>
+      <button type="button" role="tab" id="tab-pace" aria-selected="false" data-viz="pace"><span class="kbd-mini">3</span> <span class="lbl-desktop">Rolling Pace</span><span class="lbl-mobile">Pace</span></button>
+      <button type="button" role="tab" id="tab-milestones" aria-selected="false" data-viz="milestones"><span class="kbd-mini">4</span> <span>Splits</span></button>
     </div>
 
     <div class="studio-actions">
       <button type="button" id="btnRunnersTrigger" class="btn-studio" aria-expanded="false" aria-controls="pickerDrawer" title="Pick athletes &amp; historical benchmarks (A / B)">
-        <span>Athletes &amp; Refs</span>
+        <span class="lbl-desktop">Athletes &amp; Refs</span><span class="lbl-mobile">Runners</span>
         <span id="activeCountPill" class="pill-count">4</span>
       </button>
       <button type="button" id="btnTargetTrigger" class="btn-studio btn-target-pill" aria-expanded="false" aria-controls="targetPopover" title="Target, discipline &amp; story presets (T)">
         <span id="topTargetSummary">24h · 173.02 mi</span>
         <span class="caret" aria-hidden="true">▾</span>
       </button>
-      <button type="button" id="btnReplayTrigger" class="btn-studio" aria-expanded="false" aria-controls="replayPopover" title="Edition, race clock &amp; replay scrubber (R)">
+      <button type="button" id="btnReplayTrigger" class="btn-studio desktop-only-btn" aria-expanded="false" aria-controls="replayPopover" title="Edition, race clock &amp; replay scrubber (R)">
         <span id="topReplaySummary">DS 2026 · LIVE</span>
         <span class="caret" aria-hidden="true">▾</span>
       </button>
-      <button type="button" id="btnCmdTrigger" class="btn-icon" title="Quick search &amp; command launcher (/ or Ctrl+K)" aria-label="Open command search">⌘K</button>
-      <button type="button" id="btnCinema" class="btn-icon" title="Cinema mode: auto-hide top bar for clean stream (C)" aria-label="Toggle cinema mode" aria-pressed="false">🎥</button>
-      <button type="button" id="btnFullscreen" class="btn-icon" title="Toggle fullscreen (F)" aria-label="Toggle fullscreen">⛶</button>
-      <button type="button" id="btnShortcuts" class="btn-icon" title="Keyboard &amp; touchpad shortcuts (?)" aria-label="Show keyboard shortcuts">?</button>
-      <button type="button" id="btnSettings" class="btn-icon" title="Live feed &amp; proxy settings" aria-label="Open feed settings">⚙</button>
+      <button type="button" id="btnCmdTrigger" class="btn-icon desktop-only-btn" title="Quick search &amp; command launcher (/ or Ctrl+K)" aria-label="Open command search">⌘K</button>
+      <button type="button" id="btnCinema" class="btn-icon desktop-only-btn" title="Cinema mode: auto-hide top bar for clean stream (C)" aria-label="Toggle cinema mode" aria-pressed="false">🎥</button>
+      <button type="button" id="btnFullscreen" class="btn-icon desktop-only-btn" title="Toggle fullscreen (F)" aria-label="Toggle fullscreen">⛶</button>
+      <button type="button" id="btnShortcuts" class="btn-icon desktop-only-btn" title="Keyboard &amp; touchpad shortcuts (?)" aria-label="Show keyboard shortcuts">?</button>
+      <button type="button" id="btnSettings" class="btn-icon desktop-only-btn" title="Live feed &amp; proxy settings" aria-label="Open feed settings">⚙</button>
+      <button type="button" id="btnTopMore" class="btn-icon mobile-only-btn quick-menu-trigger" aria-label="Open quick controls" aria-expanded="false" title="Quick Controls">⋯</button>
     </div>
   </header>
 
@@ -201,6 +202,14 @@
     </div>
 
     <div class="pop-section">
+      <div class="ctrl-label">X-Axis Horizon <span class="kbd-mini">Z</span></div>
+      <div class="ctx-grid-2">
+        <button type="button" class="ctx-btn" data-ctx-xwin="live">🔍 Live Window</button>
+        <button type="button" class="ctx-btn" data-ctx-xwin="full">↔ Full Race</button>
+      </div>
+    </div>
+
+    <div class="pop-section">
       <div class="ctrl-label">Stream Display</div>
       <div class="ctx-grid-3">
         <button type="button" class="ctx-btn" data-ctx-action="labels">Labels <span class="kbd-mini">L</span></button>
@@ -219,6 +228,7 @@
         <button type="button" class="ctx-btn" data-ctx-action="cinema">🎥 Cinema <span class="kbd-mini">C</span></button>
         <button type="button" class="ctx-btn" data-ctx-action="dock">📌 Dock Left <span class="kbd-mini">D</span></button>
         <button type="button" class="ctx-btn" data-ctx-action="fullscreen">⛶ Fullscreen <span class="kbd-mini">F</span></button>
+        <button type="button" class="ctx-btn" data-ctx-action="settings">⚙ Feed Settings</button>
       </div>
     </div>
   </div>
@@ -315,13 +325,14 @@
                   <button type="button" id="yModeAbs" class="ymode-btn" data-ymode="absolute">Absolute</button>
                   <button type="button" id="yModeShape" class="ymode-btn" data-ymode="shape">Shape (0)</button>
                 </div>
-                <button type="button" id="btnLineLabels" class="btn-small toggle-active" title="Toggle direct end-of-line callout labels (L)" aria-pressed="true">Labels</button>
-                <label class="inline-check" title="Toggle negative/even cohort pacing corridor (E)">
+                <button type="button" class="btn-small xwin-toggle-btn" title="Toggle Live race window vs Full 24h / 100mi horizon (Z)">🔍 Live</button>
+                <button type="button" id="btnLineLabels" class="btn-small toggle-active desktop-only-tool" title="Toggle direct end-of-line callout labels (L)" aria-pressed="true">Labels</button>
+                <label class="inline-check desktop-only-tool" title="Toggle negative/even cohort pacing corridor (E)">
                   <input type="checkbox" id="chkCohortEnvelope">
                   <span>Corridor</span>
                 </label>
-                <button type="button" id="btnHudMode" class="btn-small" title="Cycle telemetry cards: Compact / Full / Off (K)">HUD: Compact</button>
-                <button type="button" id="btnWideForesight" class="btn-small" title="Toggle wide scrollable chart">↔ Wide</button>
+                <button type="button" id="btnHudMode" class="btn-small desktop-only-tool" title="Cycle telemetry cards: Compact / Full / Off (K)">HUD: Compact</button>
+                <button type="button" id="btnWideForesight" class="btn-small desktop-only-tool" title="Toggle wide scrollable chart">↔ Wide</button>
                 <button type="button" id="btnQuickMenu" class="btn-small btn-more quick-menu-trigger" aria-label="Open quick chart controls" aria-expanded="false" title="Quick Controls (or right-click chart)">⋯</button>
               </div>
             </div>
@@ -341,6 +352,7 @@
                 </p>
               </div>
               <div class="chart-tools">
+                <button type="button" class="btn-small xwin-toggle-btn" title="Toggle Live race window vs Full 24h / 100mi horizon (Z)">🔍 Live</button>
                 <button type="button" class="btn-small btn-more quick-menu-trigger" aria-label="Open quick chart controls" aria-expanded="false" title="Quick Controls (or right-click chart)">⋯</button>
               </div>
             </div>
@@ -361,16 +373,16 @@
                 </p>
               </div>
               <div class="chart-tools">
-                <label class="inline-select">Smoothing:
-                  <select id="paceWindowSelect">
+                <label class="inline-select"><span class="lbl-desktop">Smoothing:</span>
+                  <select id="paceWindowSelect" aria-label="Pace smoothing window">
                     <option value="1">1-Mile Splits</option>
                     <option value="3" selected>3-Mile Rolling</option>
                     <option value="5">5-Mile Rolling</option>
                     <option value="0">Raw 400m Laps / Blocks</option>
                   </select>
                 </label>
-                <label class="inline-select">X-Axis:
-                  <select id="paceXSelect">
+                <label class="inline-select"><span class="lbl-desktop">X-Axis:</span>
+                  <select id="paceXSelect" aria-label="Pace X-axis unit">
                     <option value="miles" selected>Miles Covered</option>
                     <option value="hours">Elapsed Hours</option>
                   </select>
@@ -438,6 +450,7 @@
           <div class="sc-row"><kbd>M</kbd><span>Toggle 24-Hour / 100-Mile</span></div>
           <div class="sc-row"><kbd>Y</kbd><span>Cycle Vs Target / Abs / Shape</span></div>
           <div class="sc-row"><kbd>L</kbd><span>Toggle direct line labels</span></div>
+          <div class="sc-row"><kbd>Z</kbd><span>Toggle Live window / Full 24h</span></div>
           <div class="sc-row"><kbd>K</kbd><span>Cycle HUD: Compact / Full / Off</span></div>
           <div class="sc-row"><kbd>E</kbd><span>Toggle Neg/Even Corridor</span></div>
           <div class="sc-row"><kbd>C</kbd> / <kbd>F</kbd><span>Cinema bar / OS Fullscreen</span></div>
@@ -479,9 +492,9 @@
 
   <div id="broadcastToast" class="broadcast-toast" role="status" aria-live="polite" hidden></div>
 
-  <script src="js/data-engine.js?v=5"></script>
-  <script src="js/live-client.js?v=5"></script>
-  <script src="js/charts.js?v=5"></script>
-  <script src="js/app.js?v=5"></script>
+  <script src="js/data-engine.js?v=6"></script>
+  <script src="js/live-client.js?v=6"></script>
+  <script src="js/charts.js?v=6"></script>
+  <script src="js/app.js?v=6"></script>
 </body>
 </html>

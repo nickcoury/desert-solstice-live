@@ -1527,6 +1527,11 @@ body.sidebar-docked .edge-drawer-tab {
   display: none;
 }
 
+.lbl-mobile,
+.mobile-only-btn {
+  display: none;
+}
+
 @media (max-width: 1180px) {
   .countdown-pill {
     display: none;
@@ -1542,26 +1547,201 @@ body.sidebar-docked .edge-drawer-tab {
 }
 
 @media (max-width: 859px) {
+  .lbl-desktop,
+  .desktop-only-btn,
+  .desktop-only-tool,
+  .kbd-mini,
+  .edge-drawer-tab,
+  .brand-feed-link,
+  #chartTargetBadge,
+  .card-head .note {
+    display: none !important;
+  }
+  .lbl-mobile {
+    display: inline;
+  }
+  .mobile-only-btn {
+    display: inline-flex;
+  }
+
   .topbar {
     height: auto;
     flex-wrap: wrap;
-    padding: 8px 10px;
+    padding: 6px 10px 0;
+    gap: 4px 6px;
+  }
+  .brand-cluster {
+    gap: 6px;
+  }
+  .brand-title {
+    font-size: 14px;
+  }
+  .status-pill {
+    padding: 2px 7px;
+    font-size: 10.5px;
+  }
+  .studio-actions {
+    gap: 4px;
+    margin-left: auto;
+  }
+  .btn-studio,
+  .btn-icon {
+    height: 29px;
+    padding: 0 8px;
+    font-size: 11.5px;
   }
   .viz-tablist {
     order: 3;
     width: 100%;
-    height: 36px;
+    height: 34px;
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 0;
+    border-top: 1px solid rgba(36, 48, 64, 0.6);
+  }
+  [role="tab"] {
+    justify-content: center;
+    padding: 0 4px;
+    font-size: 12px;
+  }
+
+  .workspace {
+    padding: 6px 8px 12px;
+    gap: 6px;
   }
   .workspace.sidebar-docked {
     grid-template-columns: minmax(0, 1fr);
   }
-  .note {
-    white-space: normal;
+  .stage {
+    gap: 6px;
+  }
+
+  .kpi-strip {
+    display: flex;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    gap: 6px;
+    scroll-snap-type: x proximity;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+  }
+  .kpi-strip::-webkit-scrollbar {
+    display: none;
+  }
+  .kpi-card {
+    flex: 0 0 186px;
+    scroll-snap-align: start;
+    padding: 5px 8px;
+    border-radius: 8px;
+  }
+  .kpi-name {
+    font-size: 12.5px;
+  }
+  .kpi-sub {
+    font-size: 10px;
+  }
+  .kpi-card .chip-target-btn {
+    display: none;
+  }
+  .kpi-big {
+    font-size: 14.5px;
+  }
+  .kpi-inline-stats {
+    font-size: 10.5px;
+  }
+
+  .active-chips-bar {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+    gap: 5px;
+  }
+  .active-chips-bar::-webkit-scrollbar {
+    display: none;
+  }
+  .trace-chip {
+    flex: none;
+    padding: 2px 7px;
+    font-size: 11px;
+  }
+
+  .card {
+    padding: 7px 8px;
+    border-radius: 10px;
+  }
+  .card-head {
+    margin-bottom: 4px;
+    gap: 6px;
+    flex-wrap: nowrap;
+  }
+  #panel-foresight .card-title-block,
+  #panel-pace .card-title-block {
+    display: none;
+  }
+  #panel-cushion .card h3,
+  #panel-milestones .card h3 {
+    font-size: 13px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .chart-tools {
+    width: 100%;
+    justify-content: space-between;
+    flex-wrap: nowrap;
+    gap: 5px;
+  }
+  #panel-cushion .chart-tools,
+  #panel-milestones .chart-tools {
+    width: auto;
+    flex: none;
+  }
+  .seg-mini button {
+    padding: 4px 7px;
+    font-size: 11px;
+  }
+  .inline-select {
+    font-size: 11px;
+    gap: 3px;
+    min-width: 0;
+    flex: 0 1 auto;
+  }
+  .inline-select select {
+    padding: 4px 6px;
+    font-size: 11.5px;
+    max-width: 135px;
+    text-overflow: ellipsis;
+  }
+  .stop-summary {
+    overflow-x: auto;
+    flex-wrap: nowrap;
+    scrollbar-width: none;
+  }
+  .stop-summary::-webkit-scrollbar {
+    display: none;
+  }
+  .stop-badge {
+    flex: none;
+  }
+  .chart,
+  .chart.tall {
+    height: clamp(340px, calc(100svh - 224px), 540px);
+  }
+  .chart.medium {
+    height: clamp(210px, calc((100svh - 245px) / 2), 285px);
+  }
+
+  .anchored-popover,
+  .context-popover {
+    width: calc(100vw - 16px);
+    max-width: calc(100vw - 16px);
+    max-height: calc(100svh - 24px);
+    padding: 11px 12px;
+  }
+  .picker-scroll-body {
+    overflow-y: auto;
   }
   .shortcuts-grid {
     grid-template-columns: 1fr;
-  }
-  .chart.tall {
-    height: 440px;
   }
 }

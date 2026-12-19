@@ -42,6 +42,8 @@
     editionYear: '2026',
     mode: '24h', // '24h' | '100mi'
     yMode: 'target', // 'target' | 'absolute' | 'shape'
+    xWindow: 'auto', // 'auto' | 'live' | 'full'
+    zoomResetSeq: 0,
     target24hMi: 160.0,
     target100miS: 43200, // 12:00:00
     scrubHours: 24.0, // 24.0 = full / LIVE
@@ -56,6 +58,14 @@
     sidebarDocked: false,
     pickerTab: 'all', // 'all' | 'ds' | 'bench'
     preRaceDismissed: false,
+
+    hasExplicitUrlTraces: false,
+    userModifiedSelection: false,
+    didAutoSelectLive2026: false,
+    didInitialLiveSync: false,
+    liveRenderTimer: null,
+    urlPushTimer: null,
+    lastLiveSignature: '',
 
     selectedDsPids: new Set(),
     customTargets24h: new Map(),
@@ -78,15 +88,95 @@
     liveStatus: { wsStatus: 'idle', snapshotStatus: 'bundled', lastSyncAt: null, wsMessageCount: 0 },
   };
 
+  function isMobileViewport() {
+    return window.innerWidth < 860;
+  }
+
+  function isMobilePlot() {
+    return window.innerWidth < 768;
+  }
+
+  function maybeApplyInitialLiveSelection(snap) {
+    const hasAnyLaps = (snap?.runners || []).some((r) => (r.laps || []).length > 0);
+    if (hasAnyLaps && !state.didAutoSelectLive2026) {
+      state.didAutoSelectLive2026 = true;
+      if (!state.hasExplicitUrlTraces && !state.userModifiedSelection) {
+        state.selectedDsPids.clear();
+        selectTopNActive(4);
+        const refId = state.mode === '100mi' ? 'db_1001' : 'db_929';
+        state.selectedBenchIds.clear();
+        if (state.benchById.has(refId)) state.selectedBenchIds.add(refId);
+        state.activePresetId = null;
+        return true;
+      }
+    }
+    return false;
+  }
+
+  function getSelectedLiveSignature() {
+    const ed = getActiveEdition();
+    const byPid = new Map((ed.runners || []).map((r) => [Number(r.pid), r]));
+    const parts = [];
+    for (const pid of state.selectedDsPids) {
+      const r = byPid.get(Number(pid));
+      if (!r) continue;
+      const laps = r.laps || [];
+      const last = laps.length ? `${laps[laps.length - 1][0]}:${laps[laps.length - 1][1]}` : '0';
+      parts.push(`${pid}:${laps.length}:${last}:${r.place ?? ''}:${r.status ?? ''}`);
+    }
+    return `${state.editionYear}|${state.mode}|${parts.join(',')}`;
+  }
+
+  function renderLiveUpdate() {
+    updatePreRaceBanner();
+    const activeCount = state.selectedDsPids.size + Array.from(state.selectedBenchIds).filter((id) => {
+      const b = state.benchById.get(id);
+      return b && (state.mode === '24h' ? b.has_24h : b.has_100mi);
+    }).length;
+    const countPill = document.getElementById('activeCountPill');
+    if (countPill) countPill.textContent = String(activeCount);
+
+    const pickerOpen = state.sidebarDocked || !!document.getElementById('pickerDrawer')?.open;
+    if (pickerOpen && document.activeElement?.id !== 'dsSearch') {
+      renderDsPickerList();
+    }
+
+    const sig = getSelectedLiveSignature();
+    if (sig === state.lastLiveSignature) return;
+    state.lastLiveSignature = sig;
+
+    const kpiStrip = document.getElementById('kpiStrip');
+    const chipsBar = document.getElementById('activeChipsBar');
+    const prevKpiLeft = kpiStrip ? kpiStrip.scrollLeft : 0;
+    const prevChipsLeft = chipsBar ? chipsBar.scrollLeft : 0;
+    renderActiveChipsAndKpis();
+    if (kpiStrip) kpiStrip.scrollLeft = prevKpiLeft;
+    if (chipsBar) chipsBar.scrollLeft = prevChipsLeft;
+    syncXWinUI();
+    renderActiveViz();
+  }
+
   const liveClient = new AravaipaLiveClient({
     onUpdate: (updatedSnap) => {
       state.editions[String(updatedSnap.year || state.editionYear)] = updatedSnap;
-      if (state.editionYear === '2026') {
-        const hasAnyLaps = (updatedSnap.runners || []).some((r) => (r.laps || []).length > 0);
-        if (hasAnyLaps && state.selectedDsPids.size === 0) {
-          selectTopNActive(4);
+      if (state.editionYear !== '2026') return;
+      if (!state.didInitialLiveSync) {
+        state.didInitialLiveSync = true;
+        const autoPicked = maybeApplyInitialLiveSelection(updatedSnap);
+        if (autoPicked) {
+          renderLiveUpdate();
+        } else {
+          renderLiveUpdate();
         }
-        renderAll();
+        return;
+      }
+      if (!state.liveRenderTimer) {
+        state.liveRenderTimer = setTimeout(() => {
+          state.liveRenderTimer = null;
+          if (state.editionYear !== '2026') return;
+          maybeApplyInitialLiveSelection(state.editions['2026']);
+          renderLiveUpdate();
+        }, 1400);
       }
     },
     onStatus: (status) => {
@@ -169,6 +259,9 @@
     if (params.get('viz') && ['foresight', 'cushion', 'pace', 'milestones'].includes(params.get('viz'))) {
       state.activeViz = params.get('viz');
     }
+    if (params.get('xwin') === 'live' || params.get('xwin') === 'full') {
+      state.xWindow = params.get('xwin');
+    }
     if (params.get('ds')) {
       params.get('ds').split(',').filter(Boolean).forEach((id) => state.selectedDsPids.add(Number(id)));
     }
@@ -178,6 +271,7 @@
 
     // Default curated view on first visit when no explicit trace/edition URL params are present
     const hasExplicitTraces = params.has('ref') || params.has('ds') || params.has('event');
+    state.hasExplicitUrlTraces = hasExplicitTraces;
     if (!hasExplicitTraces && state.selectedBenchIds.size === 0) {
       applyStoryPreset(state.mode === '100mi' ? 'mens_100mi_records' : 'mens_24h_records', false);
       if (params.get('t24') && isFinite(Number(params.get('t24')))) {
@@ -194,6 +288,7 @@
     if (state.editionYear !== '2026') params.set('event', state.editionYear);
     if (state.mode !== '24h') params.set('mode', state.mode);
     if (state.yMode !== 'target') params.set('ymode', state.yMode);
+    if (state.xWindow === 'full') params.set('xwin', 'full');
     if (Math.abs(state.target24hMi - 160.0) > 0.01) params.set('t24', state.target24hMi.toFixed(2));
     if (state.target100miS !== 43200) params.set('t100', String(Math.round(state.target100miS)));
     if (state.scrubHours < 24.0) params.set('scrub', String(state.scrubHours));
@@ -202,7 +297,18 @@
     if (state.selectedBenchIds.size) params.set('ref', Array.from(state.selectedBenchIds).join(','));
     const qs = params.toString();
     const nextUrl = window.location.pathname + (qs ? `?${qs}` : '');
-    history.replaceState(null, '', nextUrl);
+    const currentUrl = window.location.pathname + window.location.search;
+    if (nextUrl !== currentUrl) {
+      history.replaceState(null, '', nextUrl);
+    }
+  }
+
+  function schedulePushUrlState(delayMs = 250) {
+    if (state.urlPushTimer) clearTimeout(state.urlPushTimer);
+    state.urlPushTimer = setTimeout(() => {
+      state.urlPushTimer = null;
+      pushUrlState();
+    }, delayMs);
   }
 
   function switchEdition(year, preserveSelection = false) {
@@ -213,15 +319,14 @@
       state.selectedDsPids.clear();
       state.customTargets24h.clear();
       state.customTargets100mi.clear();
+      state.userModifiedSelection = false;
     }
 
     const ed = state.editions[state.editionYear];
     if (state.editionYear === '2026' && ed) {
+      state.didInitialLiveSync = false;
       liveClient.start(ed);
-      const hasLaps = (ed.runners || []).some((r) => (r.laps || []).length > 0);
-      if (hasLaps && state.selectedDsPids.size === 0) {
-        selectTopNActive(4);
-      }
+      maybeApplyInitialLiveSelection(ed);
     } else {
       liveClient.stop();
       if (state.selectedDsPids.size === 0) {
@@ -296,7 +401,11 @@
     for (const bid of p.benchmark_ids || []) {
       if (state.benchById.has(bid)) state.selectedBenchIds.add(bid);
     }
-    if (shouldRender) renderAll();
+    if (shouldRender) {
+      state.userModifiedSelection = true;
+      state.xWindow = 'full';
+      renderAll();
+    }
   }
 
   function getActiveEdition() {
@@ -340,7 +449,7 @@
   }
 
   // --- Rendering ---
-  function renderAll() {
+  function renderAll(opts = {}) {
     syncControlsUI();
     updatePreRaceBanner();
     renderStoryPresets();
@@ -348,7 +457,62 @@
     renderBenchPickerList();
     renderActiveChipsAndKpis();
     renderActiveViz();
-    pushUrlState();
+    state.lastLiveSignature = getSelectedLiveSignature();
+    if (opts.debounceUrl) schedulePushUrlState(250);
+    else if (!opts.skipUrl) pushUrlState();
+  }
+
+  function computeLiveHorizon(activeRunners) {
+    if (state.editionYear !== '2026' || state.scrubHours < 23.99 || !activeRunners || !activeRunners.length) {
+      return null;
+    }
+    let maxLiveH = 0;
+    let maxLiveMi = 0;
+    for (const item of activeRunners) {
+      const pts = item.points || [];
+      if (!pts.length) continue;
+      const last = pts[pts.length - 1];
+      if (last.t / 3600 > maxLiveH) maxLiveH = last.t / 3600;
+      if (last.d_mi > maxLiveMi) maxLiveMi = last.d_mi;
+    }
+    const rawMax = state.mode === '24h' ? maxLiveH : maxLiveMi;
+    const fullLimit = state.mode === '24h' ? 21.5 : 88;
+    const isInProgress = rawMax > 0 && rawMax < fullLimit;
+    const effectiveLive =
+      (state.xWindow === 'live' && rawMax > 0 && rawMax < (state.mode === '24h' ? 23.2 : 96)) ||
+      (state.xWindow === 'auto' && isInProgress);
+    if (!effectiveLive) return null;
+    if (state.mode === '24h') {
+      return Math.min(24, Math.max(2.0, Math.ceil((maxLiveH * 1.25 + 0.15) * 2) / 2));
+    }
+    return Math.min(100, Math.max(10, Math.ceil((maxLiveMi * 1.25 + 1) / 5) * 5));
+  }
+
+  function syncXWinUI() {
+    const activeRunners = getActiveRunnerEntries();
+    const xHorizon = computeLiveHorizon(activeRunners);
+    const isLiveWin = xHorizon != null;
+    document.querySelectorAll('.xwin-toggle-btn').forEach((btn) => {
+      btn.classList.toggle('toggle-active', isLiveWin);
+      if (isLiveWin) {
+        btn.textContent = `🔍 Live (${state.mode === '24h' ? xHorizon + 'h' : xHorizon + 'm'})`;
+      } else {
+        btn.textContent = state.mode === '24h' ? '↔ Full 24h' : '↔ Full 100m';
+      }
+    });
+    document.querySelectorAll('[data-ctx-xwin]').forEach((btn) => {
+      const target = btn.dataset.ctxXwin;
+      btn.classList.toggle('active', target === (isLiveWin ? 'live' : 'full'));
+    });
+  }
+
+  function toggleXWindow() {
+    const curHorizon = computeLiveHorizon(getActiveRunnerEntries());
+    state.xWindow = curHorizon != null ? 'full' : 'live';
+    state.zoomResetSeq++;
+    renderAll();
+    const nextHorizon = computeLiveHorizon(getActiveRunnerEntries());
+    showToast(nextHorizon != null ? `Window → Live (${state.mode === '24h' ? nextHorizon + 'h' : nextHorizon + 'm'})` : `Window → Full ${state.mode === '24h' ? '24h' : '100mi'}`);
   }
 
   function syncControlsUI() {
@@ -495,6 +659,7 @@
 
     syncPickerTabsUI();
     syncContextMenuUI();
+    syncXWinUI();
     syncTabsUI();
   }
 
@@ -666,6 +831,7 @@
     }
 
     const selectedOrder = Array.from(state.selectedDsPids);
+    const prevListScroll = listEl.scrollTop;
     listEl.innerHTML = runners
       .map(({ r, pts }) => {
         const pid = Number(r.pid);
@@ -720,10 +886,12 @@
         `;
       })
       .join('');
+    listEl.scrollTop = prevListScroll;
 
     listEl.querySelectorAll('.ds-chk').forEach((chk) => {
       chk.addEventListener('change', () => {
         const pid = Number(chk.dataset.pid);
+        state.userModifiedSelection = true;
         if (chk.checked) state.selectedDsPids.add(pid);
         else state.selectedDsPids.delete(pid);
         renderAll();
@@ -734,6 +902,7 @@
       btn.addEventListener('click', (e) => {
         e.preventDefault();
         e.stopPropagation();
+        state.userModifiedSelection = true;
         const pid = Number(btn.dataset.pbPid);
         const pbs = state.pbByEntrantPid.get(pid) || [];
         for (const pb of pbs) {
@@ -747,6 +916,7 @@
       btn.addEventListener('click', (e) => {
         e.preventDefault();
         e.stopPropagation();
+        state.userModifiedSelection = true;
         const pid = Number(btn.dataset.soloPid);
         state.selectedDsPids.clear();
         state.selectedDsPids.add(pid);
@@ -788,6 +958,7 @@
     }
 
     const selectedOrder = Array.from(state.selectedBenchIds);
+    const prevBenchScroll = listEl.scrollTop;
     listEl.innerHTML = rows
       .map((b) => {
         const checked = state.selectedBenchIds.has(b.id);
@@ -826,10 +997,12 @@
         `;
       })
       .join('');
+    listEl.scrollTop = prevBenchScroll;
 
     listEl.querySelectorAll('.bench-chk').forEach((chk) => {
       chk.addEventListener('change', () => {
         const bid = chk.dataset.bid;
+        state.userModifiedSelection = true;
         state.activePresetId = null;
         if (chk.checked) state.selectedBenchIds.add(bid);
         else state.selectedBenchIds.delete(bid);
@@ -841,6 +1014,7 @@
       btn.addEventListener('click', (e) => {
         e.preventDefault();
         e.stopPropagation();
+        state.userModifiedSelection = true;
         const bid = btn.dataset.soloBid;
         state.activePresetId = null;
         state.selectedBenchIds.clear();
@@ -907,6 +1081,7 @@
       root.querySelectorAll('[data-rm-ds]').forEach((btn) => {
         btn.addEventListener('click', (e) => {
           e.stopPropagation();
+          state.userModifiedSelection = true;
           state.selectedDsPids.delete(Number(btn.dataset.rmDs));
           renderAll();
         });
@@ -914,6 +1089,7 @@
       root.querySelectorAll('[data-rm-bench]').forEach((btn) => {
         btn.addEventListener('click', (e) => {
           e.stopPropagation();
+          state.userModifiedSelection = true;
           state.selectedBenchIds.delete(btn.dataset.rmBench);
           state.activePresetId = null;
           renderAll();
@@ -1075,6 +1251,8 @@
       return band === 'negative' || band === 'even';
     });
 
+    const xHorizon = computeLiveHorizon(activeRunners);
+    const uiRevision = `${state.editionYear}_${state.mode}_${state.yMode}_${xHorizon || 'full'}_${state.paceXAxis}_${state.zoomResetSeq}`;
     const ctx = {
       editionYear: state.editionYear,
       mode: state.mode,
@@ -1087,6 +1265,9 @@
       showEnvelope: state.showEnvelope,
       showLineLabels: state.showLineLabels,
       cinemaMode: state.cinemaMode,
+      isMobile: isMobilePlot(),
+      xHorizon,
+      uiRevision,
       scrubHours: state.scrubHours,
       wideWidth: state.wideMode ? 1400 : null,
       paceWindow: state.paceWindow,
@@ -1119,9 +1300,6 @@
       const sel = tab.dataset.viz === state.activeViz;
       tab.setAttribute('aria-selected', sel ? 'true' : 'false');
       tab.toggleAttribute('focusgroupstart', sel);
-      if (sel) {
-        tab.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-      }
     });
     panels.forEach((panel) => {
       const match = panel.id === `panel-${state.activeViz}`;
@@ -1139,6 +1317,11 @@
     if (!vizId || vizId === state.activeViz) return;
     state.activeViz = vizId;
     syncTabsUI();
+    const activeTab = document.querySelector(`[role="tab"][data-viz="${vizId}"]`);
+    const list = activeTab?.parentElement;
+    if (activeTab && list) {
+      list.scrollLeft = Math.max(0, activeTab.offsetLeft - (list.clientWidth - activeTab.offsetWidth) / 2);
+    }
     renderActiveViz();
     pushUrlState();
     requestAnimationFrame(() => resizeCharts());
@@ -1190,6 +1373,13 @@
       if (left < 8) left = br.left;
       if (top + rect.height > vh - 8) top = br.top - rect.height - 6;
     }
+    if (window.innerWidth < 600) {
+      left = 8;
+      top = Math.max(52, Math.min(top, vh - rect.height - 8));
+      popEl.style.left = `${Math.round(left)}px`;
+      popEl.style.top = `${Math.round(top)}px`;
+      return;
+    }
     left = Math.max(8, Math.min(left, vw - rect.width - 8));
     top = Math.max(8, Math.min(top, vh - rect.height - 8));
     popEl.style.left = `${Math.round(left)}px`;
@@ -1232,10 +1422,12 @@
     syncPickerTabsUI();
     if (!dlg.open) dlg.showModal();
     document.getElementById('btnRunnersTrigger')?.setAttribute('aria-expanded', 'true');
-    setTimeout(() => {
-      const inp = document.getElementById(focusTarget === 'bench' ? 'benchSearch' : 'dsSearch');
-      if (inp) inp.focus();
-    }, 30);
+    if (!isMobileViewport()) {
+      setTimeout(() => {
+        const inp = document.getElementById(focusTarget === 'bench' ? 'benchSearch' : 'dsSearch');
+        if (inp) inp.focus();
+      }, 30);
+    }
   }
 
   function toggleSidebarDocked() {
@@ -1330,6 +1522,7 @@
       : state.activeViz === 'cushion' ? 'chartCushion'
       : null;
     if (id) {
+      state.zoomResetSeq++;
       renderActiveViz();
       if (state.activeViz === 'cushion') {
         try { Plotly.Plots.resize('chartRequired'); } catch {}
@@ -1340,6 +1533,8 @@
 
   function runSim(which) {
     closeAllPopovers();
+    state.userModifiedSelection = true;
+    state.xWindow = 'full';
     if (which === '2025') {
       state.scrubHours = 14.5;
       state.selectedDsPids.clear();
@@ -1435,6 +1630,7 @@
       { title: 'Toggle Fullscreen', sub: 'Expand to full display', tag: 'Key F', run: () => toggleFullscreen() },
       { title: 'Cycle HUD Density', sub: 'Compact / Full / Off', tag: 'Key K', run: () => cycleHudMode() },
       { title: 'Toggle Direct Line Labels', sub: 'On-chart end-of-line callouts', tag: 'Key L', run: () => { state.showLineLabels = !state.showLineLabels; syncControlsUI(); renderActiveViz(); } },
+      { title: 'Toggle Live Window / Full Horizon', sub: 'Auto-zoom early live race vs full 24h / 100mi', tag: 'Key Z', run: () => toggleXWindow() },
       { title: 'Dock / Undock Left Sidebar', sub: 'Toggle pinned panel vs drawer', tag: 'Key D', run: () => toggleSidebarDocked() },
       { title: 'Simulate DS 2025 @ 14.5h', sub: 'Mid-race live replay preview', tag: 'Demo', run: () => runSim('2025') },
     ];
@@ -1454,6 +1650,7 @@
           sub: `#${r.bib || '?'} · ${r.country || ''} ${r.sex || ''}`.trim(),
           tag: 'DS Field',
           run: () => {
+            state.userModifiedSelection = true;
             if (isOn) state.selectedDsPids.delete(pid);
             else state.selectedDsPids.add(pid);
             renderAll();
@@ -1473,6 +1670,7 @@
           sub: `${b.series} · ${mark}`,
           tag: 'Benchmark',
           run: () => {
+            state.userModifiedSelection = true;
             if (isOn) state.selectedBenchIds.delete(b.id);
             else state.selectedBenchIds.add(b.id);
             state.activePresetId = null;
@@ -1529,11 +1727,33 @@
   }
 
   function setupResizeObserver() {
+    let lastIsMobilePlot = isMobilePlot();
+    let winTimer = null;
+    window.addEventListener('resize', () => {
+      if (winTimer) clearTimeout(winTimer);
+      winTimer = setTimeout(() => {
+        const nowMobile = isMobilePlot();
+        if (nowMobile !== lastIsMobilePlot) {
+          lastIsMobilePlot = nowMobile;
+          renderActiveViz();
+        }
+      }, 150);
+    });
+
     if (typeof ResizeObserver === 'undefined') return;
     const stage = document.getElementById('stage');
     if (!stage) return;
+    let lastWidth = Math.round(stage.getBoundingClientRect().width);
+    let lastHeight = Math.round(stage.getBoundingClientRect().height);
     let raf = null;
-    const ro = new ResizeObserver(() => {
+    const ro = new ResizeObserver((entries) => {
+      const rect = entries[0]?.contentRect;
+      const w = Math.round(rect ? rect.width : stage.getBoundingClientRect().width);
+      const h = Math.round(rect ? rect.height : stage.getBoundingClientRect().height);
+      if (isMobileViewport() && Math.abs(w - lastWidth) < 2) return;
+      if (Math.abs(w - lastWidth) < 2 && Math.abs(h - lastHeight) < 2) return;
+      lastWidth = w;
+      lastHeight = h;
       if (raf) cancelAnimationFrame(raf);
       raf = requestAnimationFrame(() => resizeCharts());
     });
@@ -1560,7 +1780,7 @@
 
     targetPop.addEventListener('toggle', (e) => {
       btnTarget.setAttribute('aria-expanded', String(e.newState === 'open'));
-      if (e.newState === 'open') {
+      if (e.newState === 'open' && !isMobileViewport()) {
         setTimeout(() => document.getElementById('targetInput')?.focus(), 10);
       }
     });
@@ -1640,6 +1860,18 @@
     ctxPop.querySelectorAll('[data-ctx-ymode]').forEach((btn) => {
       btn.addEventListener('click', () => { state.yMode = btn.dataset.ctxYmode; renderAll(); });
     });
+    ctxPop.querySelectorAll('[data-ctx-xwin]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        state.xWindow = btn.dataset.ctxXwin;
+        state.zoomResetSeq++;
+        renderAll();
+        closeAllPopovers();
+        showToast(state.xWindow === 'live' ? 'Window → Live' : `Window → Full ${state.mode === '24h' ? '24h' : '100mi'}`);
+      });
+    });
+    document.querySelectorAll('.xwin-toggle-btn').forEach((btn) => {
+      btn.addEventListener('click', () => toggleXWindow());
+    });
     ctxPop.querySelectorAll('[data-ctx-action]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const act = btn.dataset.ctxAction;
@@ -1654,6 +1886,12 @@
         else if (act === 'cinema') { toggleCinemaMode(); closeAllPopovers(); }
         else if (act === 'dock') { closeAllPopovers(); toggleSidebarDocked(); }
         else if (act === 'fullscreen') { closeAllPopovers(); toggleFullscreen(); }
+        else if (act === 'settings') {
+          closeAllPopovers();
+          document.getElementById('corsProxyInput').value = liveClient.corsProxy;
+          updateSettingsDebug();
+          document.getElementById('settingsDialog').showModal();
+        }
       });
     });
 
@@ -1731,13 +1969,13 @@
       } else {
         state.target100miS = Math.round(Number(targetSlider.value) * 3600);
       }
-      renderAll();
+      renderAll({ debounceUrl: true });
     });
 
     // Scrub slider + Play
     document.getElementById('scrubSlider').addEventListener('input', (e) => {
       state.scrubHours = Number(e.target.value);
-      renderAll();
+      renderAll({ debounceUrl: true });
     });
     document.getElementById('btnSnapLive').addEventListener('click', () => {
       stopReplay();
@@ -1783,11 +2021,13 @@
       });
     });
     document.getElementById('btnTop5DS').addEventListener('click', () => {
+      state.userModifiedSelection = true;
       state.selectedDsPids.clear();
       selectTopNActive(5);
       renderAll();
     });
     document.getElementById('btnClearDS').addEventListener('click', () => {
+      state.userModifiedSelection = true;
       state.selectedDsPids.clear();
       renderAll();
     });
@@ -1812,6 +2052,7 @@
       });
     });
     document.getElementById('btnClearBench').addEventListener('click', () => {
+      state.userModifiedSelection = true;
       state.selectedBenchIds.clear();
       state.activePresetId = null;
       renderAll();
@@ -1998,7 +2239,8 @@
         syncControlsUI();
         renderActiveViz();
         showToast(state.showLineLabels ? 'Line labels ON' : 'Line labels OFF');
-      } else if (k === 'k') cycleHudMode();
+      } else if (k === 'z') toggleXWindow();
+      else if (k === 'k') cycleHudMode();
       else if (k === 'e') {
         state.showEnvelope = !state.showEnvelope;
         syncControlsUI();

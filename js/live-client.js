@@ -28,6 +28,7 @@
       this.reconnectTimer = null;
       this.reconnectDelayMs = 3000;
       this.active = false;
+      this._didInitialSnapshotEmit = false;
       this.corsProxy = this._loadCorsProxy();
     }
 
@@ -55,6 +56,7 @@
       if (!initialSnapshot) return;
       this.snapshot = structuredClone(initialSnapshot);
       this.active = true;
+      this._didInitialSnapshotEmit = false;
       this._emitStatus();
 
       // Fetch latest snapshot immediately, then poll every 45s
@@ -101,11 +103,14 @@
         try {
           const snap = await this._fetchViaCorsProxy(eventId, slug);
           if (snap) {
-            this._mergeSnapshot(snap);
+            const changed = this._mergeSnapshot(snap);
             this.snapshotStatus = 'proxy';
             this.lastSyncAt = new Date().toISOString();
             this._emitStatus();
-            this.onUpdate(this.snapshot, { source: 'proxy' });
+            if (changed || !this._didInitialSnapshotEmit || preferZeroCacheApi) {
+              this._didInitialSnapshotEmit = true;
+              this.onUpdate(this.snapshot, { source: 'proxy' });
+            }
             return;
           }
         } catch (err) {
@@ -133,11 +138,14 @@
           if (!resp.ok) continue;
           const data = await resp.json();
           if (data && Array.isArray(data.runners)) {
-            this._mergeSnapshot(data);
+            const changed = this._mergeSnapshot(data);
             this.snapshotStatus = attempt.tag;
             this.lastSyncAt = data.fetched_at || new Date().toISOString();
             this._emitStatus();
-            this.onUpdate(this.snapshot, { source: attempt.tag });
+            if (changed || !this._didInitialSnapshotEmit || preferZeroCacheApi) {
+              this._didInitialSnapshotEmit = true;
+              this.onUpdate(this.snapshot, { source: attempt.tag });
+            }
             return;
           }
         } catch (err) {
@@ -228,8 +236,9 @@
     _mergeSnapshot(incoming) {
       if (!this.snapshot) {
         this.snapshot = structuredClone(incoming);
-        return;
+        return true;
       }
+      let changed = false;
       if (incoming.gun) this.snapshot.gun = incoming.gun;
       if (incoming.cutoff) this.snapshot.cutoff = incoming.cutoff;
       if (incoming.loop_m) this.snapshot.loop_m = incoming.loop_m;
@@ -246,6 +255,7 @@
         const existing = byPid.get(pid);
         if (!existing) {
           this.snapshot.runners.push(structuredClone(inc));
+          changed = true;
           continue;
         }
         // Preserve WS-received newer laps while taking full snapshot history
@@ -256,17 +266,31 @@
         for (const [lap, t] of inc.laps || []) {
           const ln = Number(lap);
           const ts = Number(t);
-          if (!byLap.has(ln) || ts < byLap.get(ln)) {
+          if (!byLap.has(ln)) {
             byLap.set(ln, ts);
+            changed = true;
+          } else if (ts < byLap.get(ln) - 0.01) {
+            byLap.set(ln, ts);
+            changed = true;
           }
         }
         existing.laps = Array.from(byLap.entries()).sort((a, b) => a[0] - b[0]);
-        if (inc.place != null) existing.place = inc.place;
-        if (inc.status != null) existing.status = inc.status;
+        if (inc.place != null && existing.place !== inc.place) {
+          existing.place = inc.place;
+          changed = true;
+        }
+        if (inc.status != null && existing.status !== inc.status) {
+          existing.status = inc.status;
+          changed = true;
+        }
         if (inc.last_seen_at) existing.last_seen_at = inc.last_seen_at;
-        if (inc.final_m) existing.final_m = inc.final_m;
+        if (inc.final_m != null && existing.final_m !== inc.final_m) {
+          existing.final_m = inc.final_m;
+          changed = true;
+        }
       }
-      this._sortRunners();
+      if (changed) this._sortRunners();
+      return changed;
     }
 
     _sortRunners() {
@@ -440,9 +464,17 @@
           const pid = Number(p.id);
           const runner = byPid.get(pid);
           if (!runner) continue;
-          if (p.overallPlace != null) { runner.place = p.overallPlace; dirty = true; }
-          if (p.status != null) { runner.status = p.status; dirty = true; }
-          if (p.lastSeenAt) { runner.last_seen_at = p.lastSeenAt; dirty = true; }
+          if (p.overallPlace != null && runner.place !== p.overallPlace) {
+            runner.place = p.overallPlace;
+            dirty = true;
+          }
+          if (p.status != null && runner.status !== p.status) {
+            runner.status = p.status;
+            dirty = true;
+          }
+          if (p.lastSeenAt) {
+            runner.last_seen_at = p.lastSeenAt;
+          }
         }
       }
 
