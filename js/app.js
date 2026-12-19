@@ -38,6 +38,7 @@
     presets: [],
     benchById: new Map(),
     pbByEntrantPid: new Map(),
+    entrantHistory: {},
 
     editionYear: '2026',
     mode: '24h', // '24h' | '100mi'
@@ -189,9 +190,10 @@
   // --- Boot ---
   async function init() {
     try {
-      const [benchResp, edResp] = await Promise.all([
-        fetch('data/benchmarks.json?v=9'),
-        fetch('data/ds_editions.json?v=9'),
+      const [benchResp, edResp, histData] = await Promise.all([
+        fetch('data/benchmarks.json?v=10'),
+        fetch('data/ds_editions.json?v=10'),
+        fetch('data/entrant_history.json?v=10').then((r) => (r.ok ? r.json() : {})).catch(() => ({})),
       ]);
       const benchData = await benchResp.json();
       const edData = await edResp.json();
@@ -204,6 +206,12 @@
           const pid = Number(b.entrant_2026_pid);
           if (!state.pbByEntrantPid.has(pid)) state.pbByEntrantPid.set(pid, []);
           state.pbByEntrantPid.get(pid).push(b);
+        }
+      }
+      state.entrantHistory = histData || {};
+      for (const rec of Object.values(state.entrantHistory)) {
+        for (const item of rec.items || []) {
+          if (item && item.id) state.benchById.set(item.id, item);
         }
       }
       state.editions = edData || {};
@@ -388,6 +396,60 @@
       picked++;
       if (picked >= n) break;
     }
+  }
+
+  function isolateRunnerCareer(pid, keepTarget = false) {
+    const numPid = Number(pid);
+    const rec = state.entrantHistory[String(numPid)];
+    const items = rec?.items || [];
+    state.userModifiedSelection = true;
+    state.activePresetId = null;
+    state.selectedDsPids.clear();
+    state.selectedDsPids.add(numPid);
+    state.selectedBenchIds.clear();
+    state.customTargets24h.delete(numPid);
+    state.customTargets100mi.delete(numPid);
+
+    let switchedMode = false;
+    if (items.length) {
+      const hasCur = items.some((it) => (state.mode === '24h' ? it.has_24h : it.has_100mi));
+      if (!hasCur) {
+        const otherMode = state.mode === '24h' ? '100mi' : '24h';
+        const hasOther = items.some((it) => (otherMode === '24h' ? it.has_24h : it.has_100mi));
+        if (hasOther) {
+          state.mode = otherMode;
+          switchedMode = true;
+        }
+      }
+      for (const it of items) {
+        if (it && it.id) state.selectedBenchIds.add(it.id);
+      }
+      if (!keepTarget) {
+        if (state.mode === '24h' && rec.best_24h_mi) {
+          state.target24hMi = Number(rec.best_24h_mi);
+        } else if (state.mode === '100mi' && rec.best_100mi_s) {
+          state.target100miS = Math.round(Number(rec.best_100mi_s));
+        }
+      }
+    }
+
+    const dlg = document.getElementById('pickerDrawer');
+    if (!state.sidebarDocked && dlg?.open) dlg.close();
+
+    state.zoomResetSeq++;
+    renderAll();
+
+    const visibleCount = items.filter((it) => (state.mode === '24h' ? it.has_24h : it.has_100mi)).length;
+    const runnerName = rec?.name || 'Athlete';
+    const modeNote = switchedMode ? ` · switched to ${state.mode}` : '';
+    const tgtNote = !keepTarget
+      ? (state.mode === '24h' && rec?.best_24h_mi
+          ? ` · PB ${Number(rec.best_24h_mi).toFixed(2)} mi`
+          : state.mode === '100mi' && rec?.best_100mi_s
+            ? ` · PB ${DSDataEngine.fmtHMS(rec.best_100mi_s)}`
+            : '')
+      : '';
+    showToast(`${runnerName} · vs ${visibleCount} career best${visibleCount === 1 ? '' : 's'}${modeNote}${tgtNote}`);
   }
 
   function applyStoryPreset(presetId, shouldRender = true) {
@@ -845,6 +907,12 @@
           referenceClockS: refClockS,
         });
 
+        const histRec = state.editionYear === '2026' ? state.entrantHistory[String(pid)] : null;
+        const histCount = histRec?.items?.length || 0;
+        const careerBtnHtml = histCount
+          ? `<button type="button" class="career-btn ds-career-btn" data-career-pid="${pid}" title="Isolate ${escapeHtml(r.name)} vs ${histCount} career best${histCount === 1 ? '' : 's'} (Shift+click keeps current target)">Career (${histCount})</button>`
+          : '';
+
         let rightHtml = '';
         if (sum.hasData) {
           const mark = state.mode === '24h'
@@ -855,11 +923,11 @@
             : (state.mode === '24h'
                 ? `${sum.bankMi >= 0 ? '+' : ''}${sum.bankMi.toFixed(1)} mi vs tgt`
                 : `${sum.bankMin >= 0 ? '+' : ''}${sum.bankMin.toFixed(1)}m vs tgt`);
-          rightHtml = `<span class="item-mark">${mark}</span><div class="item-right-actions"><span>${sub}</span><button type="button" class="solo-btn ds-solo-btn" data-solo-pid="${pid}" title="Show only ${escapeHtml(r.name)}">Solo</button></div>`;
+          rightHtml = `<span class="item-mark">${mark}</span><div class="item-right-actions"><span>${sub}</span>${careerBtnHtml}<button type="button" class="solo-btn ds-solo-btn" data-solo-pid="${pid}" title="Show only ${escapeHtml(r.name)}">Solo</button></div>`;
         } else {
           const pbs = state.pbByEntrantPid.get(pid) || [];
           rightHtml = `<span>Pre-race</span><div class="item-right-actions">` +
-            (pbs.length ? `<button type="button" class="pb-btn" data-pb-pid="${pid}" title="Plot ${escapeHtml(r.name)}'s historical benchmark">Plot PB</button>` : '') +
+            (careerBtnHtml || (pbs.length ? `<button type="button" class="pb-btn" data-pb-pid="${pid}" title="Plot ${escapeHtml(r.name)}'s historical benchmark">Plot PB</button>` : '')) +
             `</div>`;
         }
 
@@ -909,6 +977,14 @@
           state.selectedBenchIds.add(pb.id);
         }
         renderAll();
+      });
+    });
+
+    listEl.querySelectorAll('.ds-career-btn').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        isolateRunnerCareer(Number(btn.dataset.careerPid), e.shiftKey);
       });
     });
 
@@ -1064,11 +1140,12 @@
         if (state.hudMode !== 'hidden' && cardIdsBench.has(b.id)) return;
         const color = DSCharts.REF_COLORS[idx % DSCharts.REF_COLORS.length];
         const mark = state.mode === '24h' ? `${b.final_24h_mi} mi` : DSDataEngine.fmtHMS(b.t_100mi_s);
+        const chipLabel = b.short_label || `${b.name} '${String(b.year).slice(-2)}`;
         chips.push(
           `<span class="trace-chip">` +
           `<span class="swatch" style="background:${color}"></span>` +
-          `<span>${escapeHtml(b.name)} '${String(b.year).slice(-2)} (${mark})</span>` +
-          `<button type="button" class="chip-remove" data-rm-bench="${b.id}" aria-label="Remove ${escapeHtml(b.name)}">×</button>` +
+          `<span>${escapeHtml(chipLabel)} (${mark})</span>` +
+          `<button type="button" class="chip-remove" data-rm-bench="${b.id}" aria-label="Remove ${escapeHtml(chipLabel)}">×</button>` +
           `</span>`
         );
       });
@@ -1093,6 +1170,12 @@
           state.selectedBenchIds.delete(btn.dataset.rmBench);
           state.activePresetId = null;
           renderAll();
+        });
+      });
+      root.querySelectorAll('.kpi-career-btn').forEach((btn) => {
+        btn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          isolateRunnerCareer(Number(btn.dataset.careerPid), e.shiftKey);
         });
       });
       root.querySelectorAll('.chip-target-btn').forEach((btn) => {
@@ -1142,6 +1225,9 @@
       const targetPill = opts.rmDsPid != null
         ? `<button type="button" class="chip-target-btn" data-pid="${opts.rmDsPid}" title="Set custom target">vs ${opts.targetLabel}</button>`
         : '';
+      const careerPill = opts.careerCount > 0
+        ? `<button type="button" class="career-btn kpi-career-btn" data-career-pid="${opts.rmDsPid}" title="Isolate ${escapeHtml(title)} vs ${opts.careerCount} career best${opts.careerCount === 1 ? '' : 's'} (Shift+click keeps current target)">Career (${opts.careerCount})</button>`
+        : '';
 
       if (state.hudMode === 'compact') {
         return `
@@ -1151,7 +1237,7 @@
                 <span class="kpi-name">${escapeHtml(title)}</span>
                 <span class="kpi-sub">${statusSub}${opts.extraSub || ''}</span>
               </div>
-              <div class="kpi-actions">${targetPill}${rmBtn}</div>
+              <div class="kpi-actions">${careerPill}${targetPill}${rmBtn}</div>
             </div>
             <div class="kpi-compact-row">
               <span class="kpi-big ${isAhead ? 'ahead' : 'behind'}">${bankTxt}</span>
@@ -1168,7 +1254,7 @@
               <span class="kpi-name">${escapeHtml(title)}</span>
               <span class="kpi-sub">${statusSub}${opts.extraSub || ''}</span>
             </div>
-            <div class="kpi-actions">${targetPill}${rmBtn}</div>
+            <div class="kpi-actions">${careerPill}${targetPill}${rmBtn}</div>
           </div>
           <div class="kpi-grid">
             <div class="kpi-metric">
@@ -1221,7 +1307,8 @@
           const tLabel = state.mode === '24h'
             ? `${anchorMi.toFixed(1)}`
             : DSDataEngine.fmtHMS(state.customTargets100mi.get(pid) ?? state.target100miS);
-          return renderKpiCard(item.runner.name, color, s, { rmDsPid: pid, targetLabel: tLabel });
+          const careerCount = state.editionYear === '2026' ? (state.entrantHistory[String(pid)]?.items?.length || 0) : 0;
+          return renderKpiCard(item.runner.name, color, s, { rmDsPid: pid, targetLabel: tLabel, careerCount });
         })
         .join('');
     } else {
@@ -1236,7 +1323,7 @@
             anchorMi: state.target24hMi,
             anchorH: state.target100miS / 3600,
           });
-          return renderKpiCard(`${b.name} '${String(b.year).slice(-2)}`, color, s, { rmBenchId: b.id });
+          return renderKpiCard(b.short_label || `${b.name} '${String(b.year).slice(-2)}`, color, s, { rmBenchId: b.id });
         })
         .join('');
     }
@@ -1409,6 +1496,8 @@
       if (focusTarget === 'bench' && state.pickerTab === 'ds') state.pickerTab = 'bench';
       else if (focusTarget === 'ds' && state.pickerTab === 'bench') state.pickerTab = 'ds';
       syncPickerTabsUI();
+      renderDsPickerList();
+      renderBenchPickerList();
       setTimeout(() => {
         const inp = document.getElementById(focusTarget === 'bench' ? 'benchSearch' : 'dsSearch');
         if (inp) inp.focus();
@@ -1420,6 +1509,8 @@
     if (focusTarget === 'bench' && state.pickerTab === 'ds') state.pickerTab = 'bench';
     else if (focusTarget === 'ds' && state.pickerTab === 'bench') state.pickerTab = 'ds';
     syncPickerTabsUI();
+    renderDsPickerList();
+    renderBenchPickerList();
     if (!dlg.open) dlg.showModal();
     document.getElementById('btnRunnersTrigger')?.setAttribute('aria-expanded', 'true');
     if (!isMobileViewport()) {
@@ -1443,6 +1534,8 @@
       docked.hidden = false;
       ws.classList.add('sidebar-docked');
       document.body.classList.add('sidebar-docked');
+      renderDsPickerList();
+      renderBenchPickerList();
     } else {
       dlg.appendChild(content);
       docked.hidden = true;
@@ -1656,6 +1749,15 @@
             renderAll();
           },
         });
+        const histRec = state.editionYear === '2026' ? state.entrantHistory[String(pid)] : null;
+        if (histRec && histRec.items?.length) {
+          items.push({
+            title: `Career: ★ ${r.name} vs ${histRec.items.length} best race${histRec.items.length === 1 ? '' : 's'}`,
+            sub: histRec.items.map((it) => it.short_label).join(' · '),
+            tag: 'Career',
+            run: () => isolateRunnerCareer(pid, false),
+          });
+        }
       }
     }
 

@@ -600,109 +600,114 @@ def fetch_db_splits(cur: sqlite3.Cursor, rid: int) -> list[list[float]]:
     return pts
 
 
+def build_benchmark_item(cur: sqlite3.Cursor, rid: int, cfg: dict) -> dict:
+    """Clean one DB result into a benchmark dict (shared by curated + entrant-history builds)."""
+    cur.execute(
+        """
+        SELECT r.result_id, e.edition_year, e.series_name, e.discipline,
+               a.full_name, a.country, r.sex_category,
+               r.final_distance_m, r.final_time_s, r.place_overall,
+               (SELECT sc.split_pct FROM split_classifications sc WHERE sc.result_id=r.result_id AND sc.method='halves'),
+               (SELECT sc.split_pct FROM split_classifications sc WHERE sc.result_id=r.result_id AND sc.method='100mi_within_24h')
+        FROM results r
+        JOIN events e ON e.event_id = r.event_id
+        JOIN athletes a ON a.athlete_id = r.athlete_id
+        WHERE r.result_id = ?
+        """,
+        (rid,),
+    )
+    row = cur.fetchone()
+    if not row:
+        raise RuntimeError(f"Curated result_id {rid} missing from publishable DB")
+    _, year, series, disc, raw_name, db_country, db_sex, final_dm, final_ts, place, sp_halves, sp_100 = row
+    pts = fetch_db_splits(cur, rid)
+    if not pts:
+        raise RuntimeError(f"No splits for curated result_id {rid}")
+
+    name = cfg.get("name") or raw_name
+    sex = cfg.get("sex") or db_sex
+    country = cfg.get("country") or db_country
+
+    if disc == "100_mile":
+        final_100_s = float(final_ts) if final_ts else pts[-1][0]
+        if pts[-1][1] < 100.0 * MILE_M - 10.0 or abs(pts[-1][0] - final_100_s) > 10.0:
+            if final_100_s > pts[-1][0]:
+                pts.append([round(final_100_s, 1), round(100.0 * MILE_M, 1)])
+        t_100mi_s = round(final_100_s, 1)
+        has_24h = False
+        has_100mi = True
+        final_24h_m = None
+        final_24h_mi = None
+        split_24h_pct = None
+        split_100mi_pct = round(float(sp_halves), 2) if sp_halves is not None else compute_split_100mi_pct(pts, t_100mi_s)
+    else:
+        # 24_hour
+        official_m = float(final_dm) if final_dm else pts[-1][1]
+        official_round = round(official_m, 1)
+        last_t, last_d = pts[-1]
+        # Clamp trailing 1-2min sensor overrun (e.g. 86401s) back to 24.0h
+        if DAY_S < last_t <= DAY_S + 120:
+            pts[-1][0] = DAY_S
+            last_t = DAY_S
+        # Rescale tiny over-count laps to official measured 24h distance
+        if official_m < last_d <= official_m * 1.02 and last_d > 0:
+            scale = official_m / last_d
+            pts = [[t, round(d * scale, 1)] for t, d in pts]
+            last_t, last_d = pts[-1]
+        if last_t == DAY_S and abs(official_round - last_d) <= max(100.0, official_round * 0.01):
+            pts[-1][1] = official_round
+            last_d = official_round
+        # Close out full-day races cleanly to 24.0h official distance when full day reached
+        if official_round >= last_d - 0.5 and 22.5 * 3600 <= last_t < DAY_S:
+            pts.append([DAY_S, official_round])
+        last_t = pts[-1][0]
+        has_24h = (official_m >= 100.0 * MILE_M * 0.99) and (last_t >= 22.5 * 3600)
+        final_24h_m = round(official_m, 1) if has_24h else None
+        final_24h_mi = round(official_m / MILE_M, 2) if has_24h else None
+        split_24h_pct = round(float(sp_halves), 2) if (has_24h and sp_halves is not None) else None
+
+        t_100mi_s = interpolate_100mi_s(pts)
+        # Exclude 18h+ ultra-slow 100mi passes from fast 100mi benchmark set unless dedicated/competitive
+        has_100mi = t_100mi_s is not None and t_100mi_s <= 18.0 * 3600
+        if has_100mi:
+            split_100mi_pct = round(float(sp_100), 2) if sp_100 is not None else compute_split_100mi_pct(pts, t_100mi_s)
+        else:
+            split_100mi_pct = None
+
+    nk = norm_name(name)
+    entrant_pid = ENTRANT_NAME_KEYS_2026.get(nk)
+
+    return {
+        "id": f"db_{rid}",
+        "rid": rid,
+        "name": name,
+        "year": int(year),
+        "series": series,
+        "discipline": disc,
+        "sex": sex,
+        "country": country,
+        "place": place,
+        "categories": cfg["categories"],
+        "badges": cfg["badges"],
+        "has_24h": has_24h,
+        "has_100mi": has_100mi,
+        "final_24h_m": final_24h_m,
+        "final_24h_mi": final_24h_mi,
+        "t_100mi_s": t_100mi_s if has_100mi else None,
+        "split_24h_pct": split_24h_pct,
+        "band_24h": split_band(split_24h_pct),
+        "split_100mi_pct": split_100mi_pct,
+        "band_100mi": split_band(split_100mi_pct),
+        "entrant_2026_pid": entrant_pid,
+        "pts": pts,
+    }
+
+
 def build_benchmarks(conn: sqlite3.Connection) -> dict:
     cur = conn.cursor()
     items = []
     for rid, cfg in CURATED_BENCHMARKS.items():
-        cur.execute(
-            """
-            SELECT r.result_id, e.edition_year, e.series_name, e.discipline,
-                   a.full_name, a.country, r.sex_category,
-                   r.final_distance_m, r.final_time_s, r.place_overall,
-                   (SELECT sc.split_pct FROM split_classifications sc WHERE sc.result_id=r.result_id AND sc.method='halves'),
-                   (SELECT sc.split_pct FROM split_classifications sc WHERE sc.result_id=r.result_id AND sc.method='100mi_within_24h')
-            FROM results r
-            JOIN events e ON e.event_id = r.event_id
-            JOIN athletes a ON a.athlete_id = r.athlete_id
-            WHERE r.result_id = ?
-            """,
-            (rid,),
-        )
-        row = cur.fetchone()
-        if not row:
-            raise RuntimeError(f"Curated result_id {rid} missing from publishable DB")
-        _, year, series, disc, raw_name, db_country, db_sex, final_dm, final_ts, place, sp_halves, sp_100 = row
-        pts = fetch_db_splits(cur, rid)
-        if not pts:
-            raise RuntimeError(f"No splits for curated result_id {rid}")
-
-        name = cfg.get("name") or raw_name
-        sex = cfg.get("sex") or db_sex
-        country = cfg.get("country") or db_country
-
-        if disc == "100_mile":
-            final_100_s = float(final_ts) if final_ts else pts[-1][0]
-            if pts[-1][1] < 100.0 * MILE_M - 10.0 or abs(pts[-1][0] - final_100_s) > 10.0:
-                if final_100_s > pts[-1][0]:
-                    pts.append([round(final_100_s, 1), round(100.0 * MILE_M, 1)])
-            t_100mi_s = round(final_100_s, 1)
-            has_24h = False
-            has_100mi = True
-            final_24h_m = None
-            final_24h_mi = None
-            split_24h_pct = None
-            split_100mi_pct = round(float(sp_halves), 2) if sp_halves is not None else compute_split_100mi_pct(pts, t_100mi_s)
-        else:
-            # 24_hour
-            official_m = float(final_dm) if final_dm else pts[-1][1]
-            official_round = round(official_m, 1)
-            last_t, last_d = pts[-1]
-            # Clamp trailing 1-2min sensor overrun (e.g. 86401s) back to 24.0h
-            if DAY_S < last_t <= DAY_S + 120:
-                pts[-1][0] = DAY_S
-                last_t = DAY_S
-            # Rescale tiny over-count laps to official measured 24h distance
-            if official_m < last_d <= official_m * 1.02 and last_d > 0:
-                scale = official_m / last_d
-                pts = [[t, round(d * scale, 1)] for t, d in pts]
-                last_t, last_d = pts[-1]
-            if last_t == DAY_S and abs(official_round - last_d) <= max(100.0, official_round * 0.01):
-                pts[-1][1] = official_round
-                last_d = official_round
-            # Close out full-day races cleanly to 24.0h official distance when full day reached
-            if official_round >= last_d - 0.5 and 22.5 * 3600 <= last_t < DAY_S:
-                pts.append([DAY_S, official_round])
-            last_t = pts[-1][0]
-            has_24h = (official_m >= 100.0 * MILE_M * 0.99) and (last_t >= 22.5 * 3600)
-            final_24h_m = round(official_m, 1) if has_24h else None
-            final_24h_mi = round(official_m / MILE_M, 2) if has_24h else None
-            split_24h_pct = round(float(sp_halves), 2) if (has_24h and sp_halves is not None) else None
-
-            t_100mi_s = interpolate_100mi_s(pts)
-            # Exclude 18h+ ultra-slow 100mi passes from fast 100mi benchmark set unless dedicated/competitive
-            has_100mi = t_100mi_s is not None and t_100mi_s <= 18.0 * 3600
-            if has_100mi:
-                split_100mi_pct = round(float(sp_100), 2) if sp_100 is not None else compute_split_100mi_pct(pts, t_100mi_s)
-            else:
-                split_100mi_pct = None
-
-        nk = norm_name(name)
-        entrant_pid = ENTRANT_NAME_KEYS_2026.get(nk)
-
-        items.append({
-            "id": f"db_{rid}",
-            "rid": rid,
-            "name": name,
-            "year": int(year),
-            "series": series,
-            "discipline": disc,
-            "sex": sex,
-            "country": country,
-            "place": place,
-            "categories": cfg["categories"],
-            "badges": cfg["badges"],
-            "has_24h": has_24h,
-            "has_100mi": has_100mi,
-            "final_24h_m": final_24h_m,
-            "final_24h_mi": final_24h_mi,
-            "t_100mi_s": t_100mi_s if has_100mi else None,
-            "split_24h_pct": split_24h_pct,
-            "band_24h": split_band(split_24h_pct),
-            "split_100mi_pct": split_100mi_pct,
-            "band_100mi": split_band(split_100mi_pct),
-            "entrant_2026_pid": entrant_pid,
-            "pts": pts,
-        })
+        items.append(build_benchmark_item(cur, rid, cfg))
 
     # Sort nicely by 24h distance desc then 100mi time asc
     items.sort(key=lambda x: (-(x["final_24h_mi"] or 0), x["t_100mi_s"] or 999999, -x["year"]))

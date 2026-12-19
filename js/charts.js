@@ -399,7 +399,8 @@
       const markTag = mode === '24h'
         ? `${b.final_24h_mi} mi`
         : DSDataEngine.fmtHMS(b.t_100mi_s);
-      const label = `${b.name} '${String(b.year).slice(-2)} (${markTag}${splitTag})`;
+      const baseName = b.short_label || `${b.name} '${String(b.year).slice(-2)}`;
+      const label = `${baseName} (${markTag}${splitTag})`;
 
       traces.push({
         x: ser.x,
@@ -822,7 +823,7 @@
         if (!res.x.length) return;
 
         const color = isBench ? REF_COLORS[idx % REF_COLORS.length] : LIVE_COLORS[idx % LIVE_COLORS.length];
-        const prefix = isBench ? `${runner.name} '${String(runner.year).slice(-2)}` : `★ ${runner.name}`;
+        const prefix = isBench ? (runner.short_label || `${runner.name} '${String(runner.year).slice(-2)}`) : `★ ${runner.name}`;
 
         cushionTraces.push({
           x: res.x,
@@ -982,7 +983,7 @@
       const res = Object.assign({}, fullRes, sliced);
 
       const color = isBench ? REF_COLORS[idx % REF_COLORS.length] : LIVE_COLORS[idx % LIVE_COLORS.length];
-      const name = isBench ? `${runner.name} '${String(runner.year).slice(-2)}` : `★ ${runner.name}`;
+      const name = isBench ? (runner.short_label || `${runner.name} '${String(runner.year).slice(-2)}`) : `★ ${runner.name}`;
       res.movingPaceSec.forEach((v) => { if (v > 180 && v < 1500) movingPaces.push(v); });
       if (!res.isHighRes || singleMode) {
         res.paceSec.forEach((v) => { if (v > 180 && v < 1320) movingPaces.push(v); });

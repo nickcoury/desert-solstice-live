@@ -852,22 +852,31 @@ dialog.picker-drawer::backdrop {
   font-size: 12px;
 }
 .pb-btn,
+.career-btn,
 .solo-btn {
-  border: 1px solid rgba(46, 196, 182, 0.4);
-  background: rgba(46, 196, 182, 0.12);
+  border: 1px solid rgba(46, 196, 182, 0.45);
+  background: rgba(46, 196, 182, 0.14);
   color: var(--neg);
   border-radius: 5px;
   font-size: 10px;
   font-weight: 700;
   padding: 1px 6px;
+  white-space: nowrap;
 }
 .solo-btn {
   border-color: rgba(148, 163, 184, 0.35);
   background: rgba(148, 163, 184, 0.1);
   color: #cbd5e1;
 }
-.pb-btn:hover {
-  background: rgba(46, 196, 182, 0.25);
+.pb-btn:hover,
+.career-btn:hover {
+  background: rgba(46, 196, 182, 0.28);
+  border-color: var(--neg);
+}
+.kpi-career-btn {
+  border-radius: 999px;
+  padding: 1px 7px;
+  font-size: 10.5px;
 }
 .solo-btn:hover {
   border-color: var(--accent);
@@ -1640,7 +1649,8 @@ body.sidebar-docked .edge-drawer-tab {
   .kpi-sub {
     font-size: 10px;
   }
-  .kpi-card .chip-target-btn {
+  .kpi-card .chip-target-btn,
+  .kpi-card .kpi-career-btn {
     display: none;
   }
   .kpi-big {
