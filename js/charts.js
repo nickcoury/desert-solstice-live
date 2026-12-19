@@ -416,7 +416,7 @@
       ser.y.forEach((v) => { if (isFinite(v)) allYVals.push(v); });
       if (showLineLabels && ser.x.length) {
         const lastIdx = ser.x.length - 1;
-        const shortName = shortRunnerName(b.name, b.year, false, isMobile);
+        const shortName = b.short_label || shortRunnerName(b.name, b.year, false, isMobile);
         const unit = isMobile ? '' : (mode === '24h' ? ' mi' : ' min');
         if (isShape && ser.x.length > 2) {
           let peakIdx = 1;
@@ -1030,7 +1030,7 @@
           labelItems.push({
             x: res.x[lastIdx],
             y: py,
-            text: `${shortRunnerName(runner.name, isBench ? runner.year : ctx.editionYear, !isBench, isMobile)} ${DSDataEngine.fmtPace(py)}`,
+            text: `${(isBench && runner.short_label) || shortRunnerName(runner.name, isBench ? runner.year : ctx.editionYear, !isBench, isMobile)} ${DSDataEngine.fmtPace(py)}`,
             color,
             isLive: !isBench,
           });

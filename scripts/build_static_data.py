@@ -35,7 +35,7 @@ CURATED_BENCHMARKS: dict[int, dict] = {
     1589: {
         "name": "Aleksandr Sorokin", "sex": "M", "country": "LTU",
         "categories": ["world_record", "national_record"],
-        "badges": ["24h WR (198.60 mi)", "100mi En-Route (11:12:13)"],
+        "badges": ["24h WR (198.60 mi)", "100mi En-Route (11:08:19)"],
     },
     3606: {
         "name": "Aleksandr Sorokin", "sex": "M", "country": "LTU",
@@ -729,7 +729,7 @@ def build_benchmarks(conn: sqlite3.Connection) -> dict:
         {
             "id": "mens_100mi_records",
             "label": "Men's 100mi Record Watch",
-            "desc": "Compare vs Sorokin 2022 (11:12:13), Bitter 2019 US NR (-0.01%), Bitter 2013 DS CR, Olsson & Pannu",
+            "desc": "Compare vs Sorokin 100mi WR (10:51:39), Sorokin 2022 24h WR split, Bitter 2019 US NR (-0.01%), Bitter 2013 DS CR, Olsson & Pannu",
             "mode": "100mi",
             "target_24h_mi": 173.02,
             "target_100mi_s": 40749,
@@ -952,6 +952,9 @@ def main() -> int:
     print(consent.describe(report))
 
     bench_payload = build_benchmarks(conn)
+    # Public-timer benchmarks not in the NSR DB (e.g. Sorokin 100mi WR, Mobii lap data)
+    import external_benchmarks  # noqa: E402
+    external_benchmarks.merge_into(bench_payload, offline=True)
     bench_path = DATA_DIR / "benchmarks.json"
     bench_path.write_text(json.dumps(bench_payload, separators=(",", ":"), ensure_ascii=False), encoding="utf-8")
     print(f"Wrote {len(bench_payload['benchmarks'])} benchmarks and {len(bench_payload['presets'])} presets -> {bench_path} ({bench_path.stat().st_size / 1024:.1f} KB)")

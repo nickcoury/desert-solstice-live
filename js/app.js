@@ -190,8 +190,8 @@
   async function init() {
     try {
       const [benchResp, edResp] = await Promise.all([
-        fetch('data/benchmarks.json'),
-        fetch('data/ds_editions.json'),
+        fetch('data/benchmarks.json?v=9'),
+        fetch('data/ds_editions.json?v=9'),
       ]);
       const benchData = await benchResp.json();
       const edData = await edResp.json();
