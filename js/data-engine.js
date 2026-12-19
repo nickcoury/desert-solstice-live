@@ -678,6 +678,18 @@
     // 100mi mode
     const pts100 = sliceTo100Miles(points);
     const cur = pts100[pts100.length - 1];
+    // Recent pace measured over the final 5 mi leading INTO the current 100mi-capped point
+    if (cur.d_mi > 0.5) {
+      const backMi = Math.min(5.0, cur.d_mi * 0.5);
+      const refD = Math.max(0, cur.d_mi - backMi);
+      let refPt = { t: 0, d_mi: 0 };
+      for (const p of pts100) {
+        if (p.d_mi >= refD) { refPt = p; break; }
+      }
+      const dd = cur.d_mi - refPt.d_mi;
+      const dt = cur.t - refPt.t;
+      recentPace = dd > 0.1 && dt > 0 ? dt / dd : recentPace;
+    }
     const anchorH = Number(opts.anchorH) || 12.0;
     const th = cur.t / 3600;
     const projH = th * (100.0 / cur.d_mi);

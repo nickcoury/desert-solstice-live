@@ -746,7 +746,7 @@
       });
     }
 
-    const padFactor = isMobile ? 1.34 : 1.185;
+    const padFactor = isMobile ? 1.5 : 1.185;
     const xRangeMax = padRightForLabels ? Number((endX * padFactor).toFixed(2)) : Number((endX * 1.02).toFixed(2));
     const tickCfg = padRightForLabels ? makeHorizonTicks(mode, endX) : (xHorizon ? makeHorizonTicks(mode, endX) : {});
 
@@ -908,9 +908,9 @@
     const rawMinReq = allReqPaces.length ? Math.min(...allReqPaces) : 360;
     const rawMaxReq = allReqPaces.length ? Math.max(...allReqPaces) : 720;
     const minReqDisp = Math.max(200, Math.floor(rawMinReq - 20));
-    const maxReqDisp = Math.min(1360, Math.ceil(rawMaxReq + 25));
+    const maxReqDisp = Math.min(1360, Math.ceil(rawMaxReq + 25), Math.ceil(targetPaceSec * 1.4 + 30));
     const yReqCfg = Object.assign({
-      title: isMobile ? 'Req Pace (/mi)' : 'Required Closing Pace to Hit Target (min/mi, up = faster)',
+      title: isMobile ? 'Req Pace (/mi)' : 'Required Pace to Hit Target (/mi, up = faster)',
       range: [maxReqDisp, minReqDisp],
     }, makePaceTicks(minReqDisp, maxReqDisp));
 
@@ -1103,7 +1103,7 @@
     if (showLineLabels && labelItems.length) {
       const xs = labelItems.map((it) => it.x);
       const baseMax = paceHorizon != null ? paceHorizon : Math.max(...xs);
-      xMaxPace = Number((baseMax * (isMobile ? 1.32 : 1.15)).toFixed(2));
+      xMaxPace = Number((baseMax * (isMobile ? 1.45 : 1.15)).toFixed(2));
       paceAnnotations.push(
         ...buildDirectLineLabels(labelItems, [minDisp, maxDisp], {
           cinemaMode,

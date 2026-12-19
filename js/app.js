@@ -495,7 +495,7 @@
     document.querySelectorAll('.xwin-toggle-btn').forEach((btn) => {
       btn.classList.toggle('toggle-active', isLiveWin);
       if (isLiveWin) {
-        btn.textContent = `🔍 Live (${state.mode === '24h' ? xHorizon + 'h' : xHorizon + 'm'})`;
+        btn.textContent = `🔍 Live (${state.mode === '24h' ? xHorizon + 'h' : xHorizon + ' mi'})`;
       } else {
         btn.textContent = state.mode === '24h' ? '↔ Full 24h' : '↔ Full 100m';
       }
@@ -512,7 +512,7 @@
     state.zoomResetSeq++;
     renderAll();
     const nextHorizon = computeLiveHorizon(getActiveRunnerEntries());
-    showToast(nextHorizon != null ? `Window → Live (${state.mode === '24h' ? nextHorizon + 'h' : nextHorizon + 'm'})` : `Window → Full ${state.mode === '24h' ? '24h' : '100mi'}`);
+    showToast(nextHorizon != null ? `Window → Live (${state.mode === '24h' ? nextHorizon + 'h' : nextHorizon + ' mi'})` : `Window → Full ${state.mode === '24h' ? '24h' : '100mi'}`);
   }
 
   function syncControlsUI() {
@@ -1135,7 +1135,7 @@
         : (s.distMi < 3.0 ? '— (<3mi)' : DSDataEngine.fmtHoursToHMS(s.projH));
       const statusSub = s.stoppedEarly
         ? `Stop ${s.stoppedAtH.toFixed(1)}h`
-        : `${state.mode === '24h' ? s.distMi.toFixed(1) + ' mi' : DSDataEngine.fmtHMS(s.elapsedS)}`;
+        : `${state.mode === '24h' ? s.distMi.toFixed(1) + ' mi' : (s.finished100 ? '100 mi ✓ ' : s.distMi.toFixed(1) + ' mi · ') + DSDataEngine.fmtHMS(s.elapsedS)}`;
       const rmBtn = opts.rmDsPid != null
         ? `<button type="button" class="chip-remove" data-rm-ds="${opts.rmDsPid}" aria-label="Remove ${escapeHtml(title)}">×</button>`
         : `<button type="button" class="chip-remove" data-rm-bench="${opts.rmBenchId}" aria-label="Remove ${escapeHtml(title)}">×</button>`;

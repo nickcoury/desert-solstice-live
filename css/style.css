@@ -1629,7 +1629,7 @@ body.sidebar-docked .edge-drawer-tab {
     display: none;
   }
   .kpi-card {
-    flex: 0 0 186px;
+    flex: 0 0 206px;
     scroll-snap-align: start;
     padding: 5px 8px;
     border-radius: 8px;
