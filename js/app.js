@@ -4,6 +4,11 @@
 (function () {
   'use strict';
 
+  // Conditional Popover API polyfill (only when native support is missing)
+  if (!Object.hasOwn(HTMLElement.prototype, 'popover')) {
+    import('https://unpkg.com/@oddbird/popover-polyfill@latest/dist/popover.min.js').catch(() => {});
+  }
+
   const TARGET_PRESETS_24H = [
     { label: '160 mi', value: 160.0 },
     { label: '173.02 US M NR', value: 173.02 },
@@ -45,7 +50,12 @@
     paceWindow: 3,
     paceXAxis: 'miles',
     wideMode: false,
-    broadcastMode: false,
+    showLineLabels: true,
+    hudMode: 'compact', // 'compact' | 'detailed' | 'hidden'
+    cinemaMode: false,
+    sidebarDocked: false,
+    pickerTab: 'all', // 'all' | 'ds' | 'bench'
+    preRaceDismissed: false,
 
     selectedDsPids: new Set(),
     customTargets24h: new Map(),
@@ -61,6 +71,10 @@
 
     playTimer: null,
     countdownTimer: null,
+    toastTimer: null,
+    peekHideTimer: null,
+    cmdSelectedIdx: 0,
+    cmdItems: [],
     liveStatus: { wsStatus: 'idle', snapshotStatus: 'bundled', lastSyncAt: null, wsMessageCount: 0 },
   };
 
@@ -108,6 +122,7 @@
       renderStoryPresets();
       applyUrlParamsOrDefaults();
       wireEvents();
+      setupResizeObserver();
       switchEdition(state.editionYear, true);
       startCountdownTimer();
     } catch (err) {
@@ -342,16 +357,71 @@
     document.getElementById('yModeTarget').classList.toggle('active', state.yMode === 'target');
     document.getElementById('yModeAbs').classList.toggle('active', state.yMode === 'absolute');
     document.getElementById('yModeShape').classList.toggle('active', state.yMode === 'shape');
+    document.querySelectorAll('.ymode-mirror-btn').forEach((b) => {
+      b.classList.toggle('active', b.dataset.ymode === state.yMode);
+    });
     document.getElementById('chkCohortEnvelope').checked = state.showEnvelope;
+
+    const btnLabels = document.getElementById('btnLineLabels');
+    if (btnLabels) {
+      btnLabels.classList.toggle('toggle-active', state.showLineLabels);
+      btnLabels.setAttribute('aria-pressed', String(state.showLineLabels));
+    }
+
+    const btnHud = document.getElementById('btnHudMode');
+    if (btnHud) {
+      const lbl = state.hudMode === 'compact' ? 'Compact' : state.hudMode === 'detailed' ? 'Full' : 'Off';
+      btnHud.textContent = `HUD: ${lbl}`;
+    }
+
+    const btnCinema = document.getElementById('btnCinema');
+    if (btnCinema) {
+      btnCinema.classList.toggle('active', state.cinemaMode);
+      btnCinema.setAttribute('aria-pressed', String(state.cinemaMode));
+    }
+    document.body.classList.toggle('cinema-mode', state.cinemaMode);
+
+    const btnDock = document.getElementById('btnDockSidebar');
+    if (btnDock) {
+      btnDock.textContent = state.sidebarDocked ? '↩ Float' : '📌 Dock';
+      btnDock.title = state.sidebarDocked ? 'Return sidebar to slide-over drawer (D)' : 'Pin sidebar left (D)';
+    }
+
+    const activeCount = state.selectedDsPids.size + Array.from(state.selectedBenchIds).filter((id) => {
+      const b = state.benchById.get(id);
+      return b && (state.mode === '24h' ? b.has_24h : b.has_100mi);
+    }).length;
+    const countPill = document.getElementById('activeCountPill');
+    if (countPill) countPill.textContent = String(activeCount);
+
+    const topTarget = document.getElementById('topTargetSummary');
+    const chartTargetBadge = document.getElementById('chartTargetBadge');
+    if (state.mode === '24h') {
+      const tStr = state.target24hMi.toFixed(2).replace(/\.00$/, '.0');
+      if (topTarget) topTarget.textContent = `24h · ${tStr} mi`;
+      if (chartTargetBadge) chartTargetBadge.textContent = `Target: ${tStr} mi (${DSDataEngine.fmtPace(DSDataEngine.DAY_S / state.target24hMi)}/mi)`;
+    } else {
+      const tStr = DSDataEngine.fmtHMS(state.target100miS);
+      if (topTarget) topTarget.textContent = `100mi · ${tStr}`;
+      if (chartTargetBadge) chartTargetBadge.textContent = `Target: ${tStr} (${DSDataEngine.fmtPace(state.target100miS / 100.0)}/mi)`;
+    }
+
+    const topReplay = document.getElementById('topReplaySummary');
+    if (topReplay) {
+      const clk = state.scrubHours >= 24.0
+        ? (state.editionYear === '2026' ? 'LIVE' : 'Full')
+        : `@ ${state.scrubHours.toFixed(1)}h`;
+      topReplay.textContent = `DS ${state.editionYear} · ${clk}`;
+    }
 
     const foresightNote = document.getElementById('foresightNote');
     if (foresightNote) {
       if (state.yMode === 'absolute') {
-        foresightNote.textContent = 'Cumulative distance (24h) or elapsed time (100mi) from 0 vs the yellow diagonal even-pace Target schedule.';
+        foresightNote.textContent = 'Cumulative distance (24h) or elapsed time (100mi) from 0 vs yellow diagonal Target schedule.';
       } else if (state.yMode === 'shape') {
-        foresightNote.textContent = 'Ahead (+) or behind (−) each completed runner\'s own even average pace (0 at both 0h and finish); active racers compare vs Target pace.';
+        foresightNote.textContent = 'Ahead (+) or behind (−) each completed runner\'s own even avg pace (0 at start & finish).';
       } else {
-        foresightNote.textContent = 'Miles (24h) or minutes (100mi) ahead (+) or behind (−) an even-paced runner on Target schedule from the gun. Starts at 0; positive splits arch up then bend down, negative splits dip below 0 early then climb.';
+        foresightNote.textContent = 'Ahead (+) or behind (−) even Target schedule from 0. Positive splits arch up then bend down; negative splits dip then climb.';
       }
     }
 
@@ -382,6 +452,7 @@
           state.target24hMi = Number(btn.dataset.val);
           state.activePresetId = null;
           renderAll();
+          showToast(`Target → ${state.target24hMi.toFixed(2).replace(/\.00$/, '.0')} mi`);
         });
       });
     } else {
@@ -404,6 +475,7 @@
           state.target100miS = Number(btn.dataset.sec);
           state.activePresetId = null;
           renderAll();
+          showToast(`Target → ${DSDataEngine.fmtHMS(state.target100miS)}`);
         });
       });
     }
@@ -420,11 +492,80 @@
     document.getElementById('btnPlayReplay').textContent = state.playTimer ? '⏸ Pause' : '▶ Play';
     document.getElementById('paceWindowSelect').value = String(state.paceWindow);
     document.getElementById('paceXSelect').value = state.paceXAxis;
-    document.getElementById('workspace').classList.toggle('broadcast-mode', state.broadcastMode);
-    document.getElementById('btnBroadcast').classList.toggle('active', state.broadcastMode);
 
-    // Sync tab aria-selected and panels
+    syncPickerTabsUI();
+    syncContextMenuUI();
     syncTabsUI();
+  }
+
+  function syncPickerTabsUI() {
+    const content = document.getElementById('pickerContent');
+    const dsSec = document.getElementById('dsPickerSection');
+    const benchSec = document.getElementById('benchPickerSection');
+    if (dsSec) dsSec.hidden = state.pickerTab === 'bench';
+    if (benchSec) benchSec.hidden = state.pickerTab === 'ds';
+    if (content) content.classList.toggle('single-section', state.pickerTab !== 'all');
+    document.querySelectorAll('.picker-tab-btn').forEach((b) => {
+      b.classList.toggle('active', b.dataset.pickerTab === state.pickerTab);
+    });
+  }
+
+  function syncContextMenuUI() {
+    const ctxTarget = document.getElementById('ctxTargetInput');
+    if (ctxTarget && document.activeElement !== ctxTarget) {
+      ctxTarget.value = state.mode === '24h'
+        ? state.target24hMi.toFixed(2).replace(/\.00$/, '.0')
+        : DSDataEngine.fmtHMS(state.target100miS);
+    }
+    const ctxChips = document.getElementById('ctxTargetChips');
+    if (ctxChips) {
+      if (state.mode === '24h') {
+        const quick = [
+          { label: '150', val: 150 },
+          { label: '160', val: 160 },
+          { label: '167.84 W NR', val: 167.84 },
+          { label: '173.02 M NR', val: 173.02 },
+        ];
+        ctxChips.innerHTML = quick.map((p) => `<button type="button" class="preset-chip" data-ctx-val="${p.val}">${p.label}</button>`).join('');
+        ctxChips.querySelectorAll('[data-ctx-val]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            state.target24hMi = Number(btn.dataset.ctxVal);
+            state.activePresetId = null;
+            renderAll();
+            showToast(`Target → ${state.target24hMi.toFixed(2).replace(/\.00$/, '.0')} mi`);
+          });
+        });
+      } else {
+        const quick = [
+          { label: '11:19:09', sec: 40749 },
+          { label: '11:47:22', sec: 42442 },
+          { label: '12:00:00', sec: 43200 },
+          { label: '13:02:17', sec: 46937 },
+        ];
+        ctxChips.innerHTML = quick.map((p) => `<button type="button" class="preset-chip" data-ctx-sec="${p.sec}">${p.label}</button>`).join('');
+        ctxChips.querySelectorAll('[data-ctx-sec]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            state.target100miS = Number(btn.dataset.ctxSec);
+            state.activePresetId = null;
+            renderAll();
+            showToast(`Target → ${DSDataEngine.fmtHMS(state.target100miS)}`);
+          });
+        });
+      }
+    }
+    document.querySelectorAll('[data-ctx-viz]').forEach((b) => b.classList.toggle('active', b.dataset.ctxViz === state.activeViz));
+    document.querySelectorAll('[data-ctx-mode]').forEach((b) => b.classList.toggle('active', b.dataset.ctxMode === state.mode));
+    document.querySelectorAll('[data-ctx-ymode]').forEach((b) => b.classList.toggle('active', b.dataset.ctxYmode === state.yMode));
+    const lblBtn = document.querySelector('[data-ctx-action="labels"]');
+    if (lblBtn) lblBtn.classList.toggle('active', state.showLineLabels);
+    const corBtn = document.querySelector('[data-ctx-action="corridor"]');
+    if (corBtn) corBtn.classList.toggle('active', state.showEnvelope);
+    const hudBtn = document.querySelector('[data-ctx-action="hud"]');
+    if (hudBtn) hudBtn.classList.toggle('active', state.hudMode !== 'hidden');
+    const cinBtn = document.querySelector('[data-ctx-action="cinema"]');
+    if (cinBtn) cinBtn.classList.toggle('active', state.cinemaMode);
+    const dockBtn = document.querySelector('[data-ctx-action="dock"]');
+    if (dockBtn) dockBtn.classList.toggle('active', state.sidebarDocked);
   }
 
   function renderStoryPresets() {
@@ -445,7 +586,7 @@
     const banner = document.getElementById('preRaceBanner');
     const ed = getActiveEdition();
     const hasLaps = (ed.runners || []).some((r) => (r.laps || []).length > 0);
-    banner.hidden = !(state.editionYear === '2026' && !hasLaps);
+    banner.hidden = state.preRaceDismissed || !(state.editionYear === '2026' && !hasLaps);
   }
 
   function updateLiveStatusBadge() {
@@ -456,22 +597,21 @@
     if (state.editionYear !== '2026') {
       pill.classList.add('status-archive');
       txt.textContent = state.scrubHours < 24.0
-        ? `DS ${state.editionYear} Replay @ ${state.scrubHours.toFixed(1)}h`
-        : `DS ${state.editionYear} Archive`;
+        ? `Replay ${state.scrubHours.toFixed(1)}h`
+        : `${state.editionYear} Archive`;
       return;
     }
 
-    const { wsStatus, snapshotStatus, lastSyncAt } = state.liveStatus;
-    const syncTime = lastSyncAt ? new Date(lastSyncAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '';
+    const { wsStatus, snapshotStatus } = state.liveStatus;
     if (wsStatus === 'connected') {
       pill.classList.add('status-live');
-      txt.textContent = `LIVE WS + ${snapshotStatus}${syncTime ? ' · ' + syncTime : ''}`;
+      txt.textContent = `LIVE`;
     } else if (wsStatus === 'connecting') {
       pill.classList.add('status-warn');
-      txt.textContent = `Connecting WS · ${snapshotStatus}`;
+      txt.textContent = `Connecting`;
     } else {
       pill.classList.add('status-warn');
-      txt.textContent = `Snapshot (${snapshotStatus})${syncTime ? ' · ' + syncTime : ''}`;
+      txt.textContent = snapshotStatus === 'bundled' ? 'Pre-Race' : `Sync`;
     }
   }
 
@@ -549,11 +689,12 @@
             : (state.mode === '24h'
                 ? `${sum.bankMi >= 0 ? '+' : ''}${sum.bankMi.toFixed(1)} mi vs tgt`
                 : `${sum.bankMin >= 0 ? '+' : ''}${sum.bankMin.toFixed(1)}m vs tgt`);
-          rightHtml = `<span class="item-mark">${mark}</span><span>${sub}</span>`;
+          rightHtml = `<span class="item-mark">${mark}</span><div class="item-right-actions"><span>${sub}</span><button type="button" class="solo-btn ds-solo-btn" data-solo-pid="${pid}" title="Show only ${escapeHtml(r.name)}">Solo</button></div>`;
         } else {
           const pbs = state.pbByEntrantPid.get(pid) || [];
-          rightHtml = `<span>Pre-race</span>` +
-            (pbs.length ? `<button type="button" class="pb-btn" data-pb-pid="${pid}" title="Plot ${escapeHtml(r.name)}'s historical benchmark">Plot PB</button>` : '');
+          rightHtml = `<span>Pre-race</span><div class="item-right-actions">` +
+            (pbs.length ? `<button type="button" class="pb-btn" data-pb-pid="${pid}" title="Plot ${escapeHtml(r.name)}'s historical benchmark">Plot PB</button>` : '') +
+            `</div>`;
         }
 
         const tags = [
@@ -599,6 +740,19 @@
           state.selectedBenchIds.add(pb.id);
         }
         renderAll();
+      });
+    });
+
+    listEl.querySelectorAll('.ds-solo-btn').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        const pid = Number(btn.dataset.soloPid);
+        state.selectedDsPids.clear();
+        state.selectedDsPids.add(pid);
+        if (!e.shiftKey) state.selectedBenchIds.clear();
+        renderAll();
+        showToast('Solo athlete');
       });
     });
   }
@@ -663,7 +817,10 @@
             </div>
             <div class="item-right">
               <span class="item-mark">${mark}</span>
-              ${spTxt ? `<span class="pill ${spCls}">${spTxt}</span>` : ''}
+              <div class="item-right-actions">
+                ${spTxt ? `<span class="pill ${spCls}">${spTxt}</span>` : ''}
+                <button type="button" class="solo-btn bench-solo-btn" data-solo-bid="${b.id}" title="Show only ${escapeHtml(b.name)} (${b.year})">Solo</button>
+              </div>
             </div>
           </label>
         `;
@@ -679,84 +836,117 @@
         renderAll();
       });
     });
+
+    listEl.querySelectorAll('.bench-solo-btn').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        const bid = btn.dataset.soloBid;
+        state.activePresetId = null;
+        state.selectedBenchIds.clear();
+        state.selectedBenchIds.add(bid);
+        if (!e.shiftKey) state.selectedDsPids.clear();
+        renderAll();
+        showToast('Solo benchmark');
+      });
+    });
   }
 
   function renderActiveChipsAndKpis() {
     const activeEntries = getActiveRunnerEntries();
-    const benchEntries = getSelectedBenchmarkEntries();
+    const benchEntries = getSelectedBenchmarkEntries().filter((b) =>
+      state.mode === '24h' ? b.has_24h : b.has_100mi
+    );
     const chipsBar = document.getElementById('activeChipsBar');
     const kpiStrip = document.getElementById('kpiStrip');
 
-    const chips = [];
-    activeEntries.forEach((item, idx) => {
-      const color = DSCharts.LIVE_COLORS[idx % DSCharts.LIVE_COLORS.length];
-      const pid = Number(item.runner.pid);
-      const tLabel = state.mode === '24h'
-        ? `${(item.customTargetMi ?? state.target24hMi).toFixed(1)} mi`
-        : DSDataEngine.fmtHMS(state.customTargets100mi.get(pid) ?? state.target100miS);
-      chips.push(
-        `<span class="trace-chip live-chip">` +
-        `<span class="swatch" style="background:${color}"></span>` +
-        `<strong>${escapeHtml(item.runner.name)}</strong>` +
-        `<button type="button" class="chip-target-btn" data-pid="${pid}" title="Set custom target for ${escapeHtml(item.runner.name)}">vs ${tLabel}</button>` +
-        `<button type="button" class="chip-remove" data-rm-ds="${pid}" aria-label="Remove ${escapeHtml(item.runner.name)}">×</button>` +
-        `</span>`
-      );
-    });
+    kpiStrip.className = `kpi-strip${state.hudMode === 'hidden' ? ' hud-hidden' : state.hudMode === 'compact' ? ' hud-compact' : ''}`;
 
-    benchEntries.forEach((b, idx) => {
-      if (state.mode === '24h' && !b.has_24h) return;
-      if (state.mode === '100mi' && !b.has_100mi) return;
-      const color = DSCharts.REF_COLORS[idx % DSCharts.REF_COLORS.length];
-      const mark = state.mode === '24h' ? `${b.final_24h_mi} mi` : DSDataEngine.fmtHMS(b.t_100mi_s);
-      chips.push(
-        `<span class="trace-chip">` +
-        `<span class="swatch" style="background:${color}"></span>` +
-        `<span>${escapeHtml(b.name)} '${String(b.year).slice(-2)} (${mark})</span>` +
-        `<button type="button" class="chip-remove" data-rm-bench="${b.id}" aria-label="Remove ${escapeHtml(b.name)}">×</button>` +
-        `</span>`
-      );
-    });
+    const activeWithData = activeEntries.filter((x) => x.points.length > 0);
+    const showActiveCards = activeWithData.length > 0;
+    const cardIdsDs = new Set(showActiveCards ? activeWithData.slice(0, 4).map((x) => Number(x.runner.pid)) : []);
+    const cardIdsBench = new Set(!showActiveCards ? benchEntries.slice(0, 4).map((b) => b.id) : []);
+
+    // Overflow chips (only items not already represented by a visible KPI card)
+    const chips = [];
+    if (state.hudMode === 'hidden' || !showActiveCards || activeEntries.length > 4 || benchEntries.length > 0) {
+      activeEntries.forEach((item, idx) => {
+        const pid = Number(item.runner.pid);
+        if (state.hudMode !== 'hidden' && cardIdsDs.has(pid)) return;
+        const color = DSCharts.LIVE_COLORS[idx % DSCharts.LIVE_COLORS.length];
+        const tLabel = state.mode === '24h'
+          ? `${(item.customTargetMi ?? state.target24hMi).toFixed(1)} mi`
+          : DSDataEngine.fmtHMS(state.customTargets100mi.get(pid) ?? state.target100miS);
+        chips.push(
+          `<span class="trace-chip live-chip">` +
+          `<span class="swatch" style="background:${color}"></span>` +
+          `<strong>${escapeHtml(item.runner.name)}</strong>` +
+          `<button type="button" class="chip-target-btn" data-pid="${pid}" title="Set custom target for ${escapeHtml(item.runner.name)}">vs ${tLabel}</button>` +
+          `<button type="button" class="chip-remove" data-rm-ds="${pid}" aria-label="Remove ${escapeHtml(item.runner.name)}">×</button>` +
+          `</span>`
+        );
+      });
+      benchEntries.forEach((b, idx) => {
+        if (state.hudMode !== 'hidden' && cardIdsBench.has(b.id)) return;
+        const color = DSCharts.REF_COLORS[idx % DSCharts.REF_COLORS.length];
+        const mark = state.mode === '24h' ? `${b.final_24h_mi} mi` : DSDataEngine.fmtHMS(b.t_100mi_s);
+        chips.push(
+          `<span class="trace-chip">` +
+          `<span class="swatch" style="background:${color}"></span>` +
+          `<span>${escapeHtml(b.name)} '${String(b.year).slice(-2)} (${mark})</span>` +
+          `<button type="button" class="chip-remove" data-rm-bench="${b.id}" aria-label="Remove ${escapeHtml(b.name)}">×</button>` +
+          `</span>`
+        );
+      });
+    }
 
     chipsBar.innerHTML = chips.join('');
+    chipsBar.hidden = chips.length === 0;
 
-    chipsBar.querySelectorAll('[data-rm-ds]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        state.selectedDsPids.delete(Number(btn.dataset.rmDs));
-        renderAll();
+    const wireCardAndChipActions = (root) => {
+      root.querySelectorAll('[data-rm-ds]').forEach((btn) => {
+        btn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          state.selectedDsPids.delete(Number(btn.dataset.rmDs));
+          renderAll();
+        });
       });
-    });
-    chipsBar.querySelectorAll('[data-rm-bench]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        state.selectedBenchIds.delete(btn.dataset.rmBench);
-        state.activePresetId = null;
-        renderAll();
+      root.querySelectorAll('[data-rm-bench]').forEach((btn) => {
+        btn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          state.selectedBenchIds.delete(btn.dataset.rmBench);
+          state.activePresetId = null;
+          renderAll();
+        });
       });
-    });
-    chipsBar.querySelectorAll('.chip-target-btn').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const pid = Number(btn.dataset.pid);
-        if (state.mode === '24h') {
-          const cur = state.customTargets24h.get(pid) ?? state.target24hMi;
-          const val = window.prompt('Custom 24h Target Distance in miles (leave blank to reset to page target):', String(cur));
-          if (val === null) return;
-          if (!val.trim()) state.customTargets24h.delete(pid);
-          else if (isFinite(Number(val)) && Number(val) > 10) state.customTargets24h.set(pid, Number(val));
-        } else {
-          const cur = state.customTargets100mi.get(pid) ?? state.target100miS;
-          const val = window.prompt('Custom 100mi Target Time (H:MM:SS, leave blank to reset to page target):', DSDataEngine.fmtHMS(cur));
-          if (val === null) return;
-          if (!val.trim()) state.customTargets100mi.delete(pid);
-          else {
-            const parsed = DSDataEngine.parseTargetTimeInput(val);
-            if (parsed && parsed > 3600) state.customTargets100mi.set(pid, parsed);
+      root.querySelectorAll('.chip-target-btn').forEach((btn) => {
+        btn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          const pid = Number(btn.dataset.pid);
+          if (state.mode === '24h') {
+            const cur = state.customTargets24h.get(pid) ?? state.target24hMi;
+            const val = window.prompt('Custom 24h Target Distance in miles (leave blank to reset to page target):', String(cur));
+            if (val === null) return;
+            if (!val.trim()) state.customTargets24h.delete(pid);
+            else if (isFinite(Number(val)) && Number(val) > 10) state.customTargets24h.set(pid, Number(val));
+          } else {
+            const cur = state.customTargets100mi.get(pid) ?? state.target100miS;
+            const val = window.prompt('Custom 100mi Target Time (H:MM:SS, leave blank to reset to page target):', DSDataEngine.fmtHMS(cur));
+            if (val === null) return;
+            if (!val.trim()) state.customTargets100mi.delete(pid);
+            else {
+              const parsed = DSDataEngine.parseTargetTimeInput(val);
+              if (parsed && parsed > 3600) state.customTargets100mi.set(pid, parsed);
+            }
           }
-        }
-        renderAll();
+          renderAll();
+        });
       });
-    });
+    };
 
-    const renderKpiCard = (title, color, s, extraSub = '') => {
+    wireCardAndChipActions(chipsBar);
+
+    const renderKpiCard = (title, color, s, opts = {}) => {
       const isAhead = state.mode === '24h' ? s.bankMi >= 0 : s.bankMin >= 0;
       const bankTxt = state.mode === '24h'
         ? `${s.bankMi >= 0 ? '+' : ''}${s.bankMi.toFixed(2)} mi`
@@ -768,14 +958,41 @@
         ? (s.elapsedS < 1800 ? '— (<30m)' : `${s.projMi.toFixed(2)} mi`)
         : (s.distMi < 3.0 ? '— (<3mi)' : DSDataEngine.fmtHoursToHMS(s.projH));
       const statusSub = s.stoppedEarly
-        ? `Stopped @ ${s.stoppedAtH.toFixed(1)}h`
-        : `${DSDataEngine.fmtHMS(s.elapsedS)} · ${s.distMi.toFixed(2)} mi`;
+        ? `Stop ${s.stoppedAtH.toFixed(1)}h`
+        : `${state.mode === '24h' ? s.distMi.toFixed(1) + ' mi' : DSDataEngine.fmtHMS(s.elapsedS)}`;
+      const rmBtn = opts.rmDsPid != null
+        ? `<button type="button" class="chip-remove" data-rm-ds="${opts.rmDsPid}" aria-label="Remove ${escapeHtml(title)}">×</button>`
+        : `<button type="button" class="chip-remove" data-rm-bench="${opts.rmBenchId}" aria-label="Remove ${escapeHtml(title)}">×</button>`;
+      const targetPill = opts.rmDsPid != null
+        ? `<button type="button" class="chip-target-btn" data-pid="${opts.rmDsPid}" title="Set custom target">vs ${opts.targetLabel}</button>`
+        : '';
+
+      if (state.hudMode === 'compact') {
+        return `
+          <div class="kpi-card" style="border-left-color:${color}">
+            <div class="kpi-head">
+              <div class="kpi-name-wrap">
+                <span class="kpi-name">${escapeHtml(title)}</span>
+                <span class="kpi-sub">${statusSub}${opts.extraSub || ''}</span>
+              </div>
+              <div class="kpi-actions">${targetPill}${rmBtn}</div>
+            </div>
+            <div class="kpi-compact-row">
+              <span class="kpi-big ${isAhead ? 'ahead' : 'behind'}">${bankTxt}</span>
+              <span class="kpi-inline-stats">Avg ${DSDataEngine.fmtPace(s.avgPace)} · Last5 ${DSDataEngine.fmtPace(s.recentPace)}</span>
+            </div>
+          </div>
+        `;
+      }
 
       return `
         <div class="kpi-card" style="border-left-color:${color}">
           <div class="kpi-head">
-            <span class="kpi-name">${escapeHtml(title)}</span>
-            <span class="kpi-sub">${statusSub}${extraSub}</span>
+            <div class="kpi-name-wrap">
+              <span class="kpi-name">${escapeHtml(title)}</span>
+              <span class="kpi-sub">${statusSub}${opts.extraSub || ''}</span>
+            </div>
+            <div class="kpi-actions">${targetPill}${rmBtn}</div>
           </div>
           <div class="kpi-grid">
             <div class="kpi-metric">
@@ -807,15 +1024,15 @@
       `;
     };
 
-    // KPI Cards for up to 4 active DS athletes with data (or selected benchmarks when pre-race / no active laps)
-    const activeWithData = activeEntries.filter((x) => x.points.length > 0).slice(0, 4);
     const ed = getActiveEdition();
     const cutoff = getScrubCutoff();
     const refClockS = getReferenceClockS(ed, cutoff);
 
-    if (activeWithData.length) {
+    if (showActiveCards) {
       kpiStrip.innerHTML = activeWithData
+        .slice(0, 4)
         .map((item, idx) => {
+          const pid = Number(item.runner.pid);
           const color = DSCharts.LIVE_COLORS[idx % DSCharts.LIVE_COLORS.length];
           const anchorMi = item.customTargetMi ?? state.target24hMi;
           const anchorH = item.customTargetH ?? (state.target100miS / 3600);
@@ -825,14 +1042,15 @@
             anchorH,
             referenceClockS: refClockS,
           });
-          return renderKpiCard(item.runner.name, color, s);
+          const tLabel = state.mode === '24h'
+            ? `${anchorMi.toFixed(1)}`
+            : DSDataEngine.fmtHMS(state.customTargets100mi.get(pid) ?? state.target100miS);
+          return renderKpiCard(item.runner.name, color, s, { rmDsPid: pid, targetLabel: tLabel });
         })
         .join('');
     } else {
-      const benchCards = benchEntries
-        .filter((b) => (state.mode === '24h' ? b.has_24h : b.has_100mi))
-        .slice(0, 4);
-      kpiStrip.innerHTML = benchCards
+      kpiStrip.innerHTML = benchEntries
+        .slice(0, 4)
         .map((b, idx) => {
           const color = DSCharts.REF_COLORS[idx % DSCharts.REF_COLORS.length];
           const pts = DSDataEngine.truncateByHours(DSDataEngine.normalizePoints(b, 400), cutoff);
@@ -842,10 +1060,11 @@
             anchorMi: state.target24hMi,
             anchorH: state.target100miS / 3600,
           });
-          return renderKpiCard(`${b.name} '${String(b.year).slice(-2)}`, color, s, ` · ${b.series}`);
+          return renderKpiCard(`${b.name} '${String(b.year).slice(-2)}`, color, s, { rmBenchId: b.id });
         })
         .join('');
     }
+    wireCardAndChipActions(kpiStrip);
   }
 
   function renderActiveViz() {
@@ -866,6 +1085,8 @@
       selectedBenchmarks,
       cohortEnvelope,
       showEnvelope: state.showEnvelope,
+      showLineLabels: state.showLineLabels,
+      cinemaMode: state.cinemaMode,
       scrubHours: state.scrubHours,
       wideWidth: state.wideMode ? 1400 : null,
       paceWindow: state.paceWindow,
@@ -932,13 +1153,523 @@
     });
   }
 
+  // --- Broadcast Studio Helpers ---
+  function showToast(msg) {
+    const el = document.getElementById('broadcastToast');
+    if (!el) return;
+    el.textContent = msg;
+    el.hidden = false;
+    if (state.toastTimer) clearTimeout(state.toastTimer);
+    state.toastTimer = setTimeout(() => { el.hidden = true; }, 1650);
+  }
+
+  function closeAllPopovers(exceptEl = null) {
+    ['targetPopover', 'replayPopover', 'chartContextMenu'].forEach((id) => {
+      const p = document.getElementById(id);
+      if (p && p !== exceptEl && p.matches(':popover-open')) {
+        try { p.hidePopover(); } catch {}
+      }
+    });
+  }
+
+  function positionPopover(popEl, target) {
+    const rect = popEl.getBoundingClientRect();
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    let left = 12;
+    let top = 56;
+    if (target && typeof target.x === 'number' && typeof target.y === 'number') {
+      left = target.x;
+      top = target.y;
+      if (top + rect.height > vh - 8) top = target.y - rect.height;
+      if (left + rect.width > vw - 8) left = target.x - rect.width;
+    } else if (target && target.getBoundingClientRect) {
+      const br = target.getBoundingClientRect();
+      left = br.right - rect.width;
+      top = br.bottom + 6;
+      if (left < 8) left = br.left;
+      if (top + rect.height > vh - 8) top = br.top - rect.height - 6;
+    }
+    left = Math.max(8, Math.min(left, vw - rect.width - 8));
+    top = Math.max(8, Math.min(top, vh - rect.height - 8));
+    popEl.style.left = `${Math.round(left)}px`;
+    popEl.style.top = `${Math.round(top)}px`;
+  }
+
+  function openAnchoredPopover(popEl, anchorOrPoint) {
+    if (!popEl) return;
+    closeAllPopovers(popEl);
+    if (!popEl.matches(':popover-open')) {
+      try { popEl.showPopover(); } catch { return; }
+    }
+    positionPopover(popEl, anchorOrPoint);
+  }
+
+  function toggleAnchoredPopover(popEl, triggerBtn) {
+    if (!popEl) return;
+    if (popEl.matches(':popover-open')) {
+      try { popEl.hidePopover(); } catch {}
+    } else {
+      openAnchoredPopover(popEl, triggerBtn);
+    }
+  }
+
+  function openPickerDrawer(focusTarget = 'ds') {
+    if (state.sidebarDocked) {
+      if (focusTarget === 'bench' && state.pickerTab === 'ds') state.pickerTab = 'bench';
+      else if (focusTarget === 'ds' && state.pickerTab === 'bench') state.pickerTab = 'ds';
+      syncPickerTabsUI();
+      setTimeout(() => {
+        const inp = document.getElementById(focusTarget === 'bench' ? 'benchSearch' : 'dsSearch');
+        if (inp) inp.focus();
+      }, 20);
+      return;
+    }
+    closeAllPopovers();
+    const dlg = document.getElementById('pickerDrawer');
+    if (focusTarget === 'bench' && state.pickerTab === 'ds') state.pickerTab = 'bench';
+    else if (focusTarget === 'ds' && state.pickerTab === 'bench') state.pickerTab = 'ds';
+    syncPickerTabsUI();
+    if (!dlg.open) dlg.showModal();
+    document.getElementById('btnRunnersTrigger')?.setAttribute('aria-expanded', 'true');
+    setTimeout(() => {
+      const inp = document.getElementById(focusTarget === 'bench' ? 'benchSearch' : 'dsSearch');
+      if (inp) inp.focus();
+    }, 30);
+  }
+
+  function toggleSidebarDocked() {
+    const dlg = document.getElementById('pickerDrawer');
+    const content = document.getElementById('pickerContent');
+    const docked = document.getElementById('dockedSidebar');
+    const ws = document.getElementById('workspace');
+    // Close modal dialog BEFORE reparenting content
+    if (dlg.open) dlg.close();
+    state.sidebarDocked = !state.sidebarDocked;
+    if (state.sidebarDocked) {
+      docked.appendChild(content);
+      docked.hidden = false;
+      ws.classList.add('sidebar-docked');
+      document.body.classList.add('sidebar-docked');
+    } else {
+      dlg.appendChild(content);
+      docked.hidden = true;
+      ws.classList.remove('sidebar-docked');
+      document.body.classList.remove('sidebar-docked');
+    }
+    syncControlsUI();
+    showToast(state.sidebarDocked ? 'Sidebar docked left' : 'Sidebar floating drawer');
+    requestAnimationFrame(() => resizeCharts());
+  }
+
+  function stepTarget(delta) {
+    state.activePresetId = null;
+    if (state.mode === '24h') {
+      state.target24hMi = Math.max(50, Math.min(260, Number((state.target24hMi + delta).toFixed(2))));
+      renderAll();
+      const pace = DSDataEngine.DAY_S / state.target24hMi;
+      showToast(`Target → ${state.target24hMi.toFixed(2).replace(/\.00$/, '.0')} mi (${DSDataEngine.fmtPace(pace)}/mi)`);
+    } else {
+      // In 100mi mode, 1 step = 5 minutes (300s)
+      state.target100miS = Math.max(36000, Math.min(86400, Math.round(state.target100miS + delta * 300)));
+      renderAll();
+      showToast(`Target → ${DSDataEngine.fmtHMS(state.target100miS)} (${DSDataEngine.fmtPace(state.target100miS / 100.0)}/mi)`);
+    }
+  }
+
+  function stepScrub(deltaH) {
+    stopReplay();
+    state.scrubHours = Math.max(0.5, Math.min(24.0, Number((state.scrubHours + deltaH).toFixed(2))));
+    renderAll();
+    showToast(state.scrubHours >= 24.0 ? 'Clock → LIVE / Full' : `Clock → ${state.scrubHours.toFixed(2)}h`);
+  }
+
+  function cycleYMode() {
+    const order = ['target', 'absolute', 'shape'];
+    state.yMode = order[(order.indexOf(state.yMode) + 1) % order.length];
+    renderAll();
+    showToast(`Y-Axis → ${state.yMode === 'target' ? 'Vs Target (±)' : state.yMode === 'absolute' ? 'Absolute' : 'Shape (Own = 0)'}`);
+  }
+
+  function cycleHudMode() {
+    const order = ['compact', 'detailed', 'hidden'];
+    state.hudMode = order[(order.indexOf(state.hudMode) + 1) % order.length];
+    syncControlsUI();
+    renderActiveChipsAndKpis();
+    requestAnimationFrame(() => resizeCharts());
+    showToast(`HUD → ${state.hudMode === 'compact' ? 'Compact' : state.hudMode === 'detailed' ? 'Full' : 'Off'}`);
+  }
+
+  function toggleCinemaMode(forceVal) {
+    state.cinemaMode = typeof forceVal === 'boolean' ? forceVal : !state.cinemaMode;
+    document.body.classList.remove('topbar-peek');
+    if (state.cinemaMode && document.getElementById('topbar')?.contains(document.activeElement)) {
+      document.activeElement.blur();
+    }
+    syncControlsUI();
+    renderActiveViz();
+    requestAnimationFrame(() => resizeCharts());
+    showToast(state.cinemaMode ? 'Cinema mode ON (move cursor to top edge to peek)' : 'Cinema mode OFF');
+  }
+
+  async function toggleFullscreen() {
+    try {
+      if (!document.fullscreenElement) {
+        await document.documentElement.requestFullscreen();
+      } else {
+        await document.exitFullscreen();
+      }
+    } catch {
+      showToast('Fullscreen blocked by browser');
+    }
+  }
+
+  function resetActiveChartZoom() {
+    const id = state.activeViz === 'foresight' ? 'chartForesight'
+      : state.activeViz === 'pace' ? 'chartPace'
+      : state.activeViz === 'cushion' ? 'chartCushion'
+      : null;
+    if (id) {
+      renderActiveViz();
+      if (state.activeViz === 'cushion') {
+        try { Plotly.Plots.resize('chartRequired'); } catch {}
+      }
+      showToast('Zoom reset');
+    }
+  }
+
+  function runSim(which) {
+    closeAllPopovers();
+    if (which === '2025') {
+      state.scrubHours = 14.5;
+      state.selectedDsPids.clear();
+      switchEdition('2025', true);
+      showToast('DS 2025 @ 14.5h');
+    } else if (which === '2021') {
+      state.scrubHours = 16.0;
+      state.target24hMi = 173.02;
+      state.selectedDsPids.clear();
+      switchEdition('2021', true);
+      showToast('DS 2021 Coury AR @ 16.0h');
+    } else if (which === '2026pbs') {
+      applyStoryPreset('intl_masters_watch', false);
+      state.benchFilterCat = 'ds2026_entrant_pb';
+      document.querySelectorAll('.cat-chip').forEach((c) => {
+        c.classList.toggle('active', c.dataset.cat === 'ds2026_entrant_pb');
+      });
+      renderAll();
+      showToast('Loaded 2026 Contenders PBs');
+    }
+  }
+
+  // --- Command Palette ---
+  function openCommandPalette() {
+    closeAllPopovers();
+    const dlg = document.getElementById('cmdDialog');
+    const inp = document.getElementById('cmdInput');
+    inp.value = '';
+    state.cmdSelectedIdx = 0;
+    renderCmdResults('');
+    if (!dlg.open) dlg.showModal();
+    setTimeout(() => inp.focus(), 20);
+  }
+
+  function buildCmdItems(rawQuery) {
+    const q = rawQuery.trim();
+    const ql = q.toLowerCase();
+    const items = [];
+
+    // Direct target distance / time entry
+    if (q) {
+      const asNum = Number(q);
+      if (isFinite(asNum) && asNum >= 50 && asNum <= 260 && !q.includes(':')) {
+        items.push({
+          title: `Set 24h Target to ${asNum.toFixed(2).replace(/\.00$/, '.0')} mi`,
+          sub: `${DSDataEngine.fmtPace(DSDataEngine.DAY_S / asNum)}/mi even pace`,
+          tag: 'Target',
+          run: () => {
+            state.mode = '24h';
+            state.target24hMi = asNum;
+            state.activePresetId = null;
+            renderAll();
+            showToast(`Target → ${asNum.toFixed(2).replace(/\.00$/, '.0')} mi`);
+          },
+        });
+      }
+      const asTime = q.includes(':') ? DSDataEngine.parseTargetTimeInput(q) : null;
+      if (asTime && asTime >= 36000 && asTime <= 86400) {
+        items.push({
+          title: `Set 100mi Target to ${DSDataEngine.fmtHMS(asTime)}`,
+          sub: `${DSDataEngine.fmtPace(asTime / 100.0)}/mi even pace`,
+          tag: 'Target',
+          run: () => {
+            state.mode = '100mi';
+            state.target100miS = asTime;
+            state.activePresetId = null;
+            renderAll();
+            showToast(`Target → ${DSDataEngine.fmtHMS(asTime)}`);
+          },
+        });
+      }
+    }
+
+    // Story presets
+    for (const p of state.presets) {
+      if (!ql || `${p.label} ${p.desc}`.toLowerCase().includes(ql)) {
+        items.push({
+          title: p.label,
+          sub: p.desc,
+          tag: 'Preset',
+          run: () => { applyStoryPreset(p.id, true); showToast(p.label); },
+        });
+      }
+    }
+
+    // Core view commands
+    const actions = [
+      { title: 'Tab 1: Pacing vs Target', sub: 'Ahead / behind schedule from 0', tag: 'Key 1', run: () => selectTab('foresight') },
+      { title: 'Tab 2: Banked Cushion & Required Pace', sub: 'Green Line closing pace', tag: 'Key 2', run: () => selectTab('cushion') },
+      { title: 'Tab 3: Rolling Pace & Pit Stops', sub: 'Moving vs elapsed pace', tag: 'Key 3', run: () => selectTab('pace') },
+      { title: 'Tab 4: Milestone Splits Table', sub: '50k, 50mi, 100k, 100mi, 24h', tag: 'Key 4', run: () => selectTab('milestones') },
+      { title: 'Toggle Cinema Mode', sub: 'Auto-hide top bar for clean stream', tag: 'Key C', run: () => toggleCinemaMode() },
+      { title: 'Toggle Fullscreen', sub: 'Expand to full display', tag: 'Key F', run: () => toggleFullscreen() },
+      { title: 'Cycle HUD Density', sub: 'Compact / Full / Off', tag: 'Key K', run: () => cycleHudMode() },
+      { title: 'Toggle Direct Line Labels', sub: 'On-chart end-of-line callouts', tag: 'Key L', run: () => { state.showLineLabels = !state.showLineLabels; syncControlsUI(); renderActiveViz(); } },
+      { title: 'Dock / Undock Left Sidebar', sub: 'Toggle pinned panel vs drawer', tag: 'Key D', run: () => toggleSidebarDocked() },
+      { title: 'Simulate DS 2025 @ 14.5h', sub: 'Mid-race live replay preview', tag: 'Demo', run: () => runSim('2025') },
+    ];
+    for (const a of actions) {
+      if (!ql || `${a.title} ${a.sub}`.toLowerCase().includes(ql)) items.push(a);
+    }
+
+    // DS field athletes (active edition)
+    const ed = getActiveEdition();
+    for (const r of ed.runners || []) {
+      const hay = `${r.name} ${r.bib || ''} ${r.country || ''} ${state.editionYear}`.toLowerCase();
+      if (ql && hay.includes(ql)) {
+        const pid = Number(r.pid);
+        const isOn = state.selectedDsPids.has(pid);
+        items.push({
+          title: `${isOn ? 'Hide' : 'Plot'} ★ ${r.name} (DS ${state.editionYear})`,
+          sub: `#${r.bib || '?'} · ${r.country || ''} ${r.sex || ''}`.trim(),
+          tag: 'DS Field',
+          run: () => {
+            if (isOn) state.selectedDsPids.delete(pid);
+            else state.selectedDsPids.add(pid);
+            renderAll();
+          },
+        });
+      }
+    }
+
+    // Historical benchmarks
+    for (const b of state.benchmarks) {
+      const hay = `${b.name} ${b.year} ${b.series} ${b.country || ''}`.toLowerCase();
+      if (ql && hay.includes(ql)) {
+        const isOn = state.selectedBenchIds.has(b.id);
+        const mark = b.has_24h ? `${b.final_24h_mi.toFixed(2)} mi` : DSDataEngine.fmtHMS(b.t_100mi_s);
+        items.push({
+          title: `${isOn ? 'Hide' : 'Plot'} ${b.name} (${b.year})`,
+          sub: `${b.series} · ${mark}`,
+          tag: 'Benchmark',
+          run: () => {
+            if (isOn) state.selectedBenchIds.delete(b.id);
+            else state.selectedBenchIds.add(b.id);
+            state.activePresetId = null;
+            renderAll();
+          },
+        });
+      }
+    }
+
+    // Editions
+    for (const yr of Object.keys(state.editions).sort((a, b) => Number(b) - Number(a))) {
+      if (ql && (`desert solstice ${yr} edition`.includes(ql) || yr === ql)) {
+        items.push({
+          title: `Switch to Desert Solstice ${yr}`,
+          sub: yr === '2026' ? 'Live edition' : 'Archive replay',
+          tag: 'Edition',
+          run: () => { state.scrubHours = 24.0; switchEdition(yr, false); showToast(`DS ${yr}`); },
+        });
+      }
+    }
+
+    return items.slice(0, 24);
+  }
+
+  function renderCmdResults(query) {
+    state.cmdItems = buildCmdItems(query);
+    if (state.cmdSelectedIdx >= state.cmdItems.length) state.cmdSelectedIdx = 0;
+    const listEl = document.getElementById('cmdResults');
+    if (!state.cmdItems.length) {
+      listEl.innerHTML = '<div class="empty-msg">No matching commands, targets, or runners.</div>';
+      return;
+    }
+    listEl.innerHTML = state.cmdItems
+      .map(
+        (it, i) => `
+          <button type="button" class="cmd-item${i === state.cmdSelectedIdx ? ' selected' : ''}" data-cmd-idx="${i}" role="option" aria-selected="${i === state.cmdSelectedIdx}">
+            <div>
+              <div>${escapeHtml(it.title)}</div>
+              <div class="cmd-item-sub">${escapeHtml(it.sub || '')}</div>
+            </div>
+            <span class="cmd-item-tag">${escapeHtml(it.tag || '')}</span>
+          </button>
+        `
+      )
+      .join('');
+    listEl.querySelectorAll('.cmd-item').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const idx = Number(btn.dataset.cmdIdx);
+        const item = state.cmdItems[idx];
+        document.getElementById('cmdDialog').close();
+        if (item) item.run();
+      });
+    });
+  }
+
+  function setupResizeObserver() {
+    if (typeof ResizeObserver === 'undefined') return;
+    const stage = document.getElementById('stage');
+    if (!stage) return;
+    let raf = null;
+    const ro = new ResizeObserver(() => {
+      if (raf) cancelAnimationFrame(raf);
+      raf = requestAnimationFrame(() => resizeCharts());
+    });
+    ro.observe(stage);
+  }
+
   // --- Event Wiring ---
   function wireEvents() {
+    // Topbar popover triggers & aria-expanded sync
+    const targetPop = document.getElementById('targetPopover');
+    const replayPop = document.getElementById('replayPopover');
+    const ctxPop = document.getElementById('chartContextMenu');
+    const btnTarget = document.getElementById('btnTargetTrigger');
+    const btnReplay = document.getElementById('btnReplayTrigger');
+    const btnRunners = document.getElementById('btnRunnersTrigger');
+
+    btnTarget.addEventListener('click', () => toggleAnchoredPopover(targetPop, btnTarget));
+    btnReplay.addEventListener('click', () => toggleAnchoredPopover(replayPop, btnReplay));
+    btnRunners.addEventListener('click', () => openPickerDrawer('ds'));
+    document.getElementById('chartTargetBadge').addEventListener('click', (e) => {
+      toggleAnchoredPopover(targetPop, e.currentTarget);
+    });
+    document.getElementById('edgeDrawerTab').addEventListener('click', () => openPickerDrawer('ds'));
+
+    targetPop.addEventListener('toggle', (e) => {
+      btnTarget.setAttribute('aria-expanded', String(e.newState === 'open'));
+      if (e.newState === 'open') {
+        setTimeout(() => document.getElementById('targetInput')?.focus(), 10);
+      }
+    });
+    replayPop.addEventListener('toggle', (e) => {
+      btnReplay.setAttribute('aria-expanded', String(e.newState === 'open'));
+    });
+    ctxPop.addEventListener('toggle', (e) => {
+      const open = e.newState === 'open';
+      document.querySelectorAll('.quick-menu-trigger').forEach((b) => {
+        b.setAttribute('aria-expanded', String(open));
+      });
+      if (open) syncContextMenuUI();
+    });
+
+    // Picker Drawer controls
+    const pickerDlg = document.getElementById('pickerDrawer');
+    document.getElementById('btnCloseDrawer').addEventListener('click', () => pickerDlg.close());
+    document.getElementById('btnDockSidebar').addEventListener('click', toggleSidebarDocked);
+    pickerDlg.addEventListener('click', (e) => {
+      if (e.target === pickerDlg) pickerDlg.close();
+    });
+    pickerDlg.addEventListener('close', () => {
+      btnRunners.setAttribute('aria-expanded', 'false');
+    });
+    document.querySelectorAll('.picker-tab-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        state.pickerTab = btn.dataset.pickerTab;
+        syncPickerTabsUI();
+      });
+    });
+
+    // Right-click & Quick Menu trigger on stage
+    const stage = document.getElementById('stage');
+    stage.addEventListener('contextmenu', (e) => {
+      if (e.target.closest('input, textarea, select, a')) return;
+      e.preventDefault();
+    });
+    stage.addEventListener('pointerup', (e) => {
+      if (!(e.button === 2 || (e.button === 0 && e.ctrlKey))) return;
+      if (e.target.closest('input, textarea, select, a')) return;
+      openAnchoredPopover(ctxPop, { x: e.clientX, y: e.clientY });
+    });
+    document.querySelectorAll('.quick-menu-trigger').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        toggleAnchoredPopover(ctxPop, btn);
+      });
+    });
+
+    // Context menu buttons
+    const ctxTargetInput = document.getElementById('ctxTargetInput');
+    const commitCtxTarget = () => {
+      state.activePresetId = null;
+      if (state.mode === '24h') {
+        const v = Number(ctxTargetInput.value);
+        if (isFinite(v) && v >= 50 && v <= 260) {
+          state.target24hMi = v;
+          renderAll();
+        }
+      } else {
+        const sec = DSDataEngine.parseTargetTimeInput(ctxTargetInput.value);
+        if (sec && sec >= 36000 && sec <= 86400) {
+          state.target100miS = sec;
+          renderAll();
+        }
+      }
+    };
+    ctxTargetInput.addEventListener('input', commitCtxTarget);
+    ctxTargetInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') { commitCtxTarget(); closeAllPopovers(); } });
+
+    ctxPop.querySelectorAll('[data-ctx-viz]').forEach((btn) => {
+      btn.addEventListener('click', () => { selectTab(btn.dataset.ctxViz); closeAllPopovers(); });
+    });
+    ctxPop.querySelectorAll('[data-ctx-mode]').forEach((btn) => {
+      btn.addEventListener('click', () => { state.mode = btn.dataset.ctxMode; state.activePresetId = null; renderAll(); });
+    });
+    ctxPop.querySelectorAll('[data-ctx-ymode]').forEach((btn) => {
+      btn.addEventListener('click', () => { state.yMode = btn.dataset.ctxYmode; renderAll(); });
+    });
+    ctxPop.querySelectorAll('[data-ctx-action]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const act = btn.dataset.ctxAction;
+        if (act === 'labels') { state.showLineLabels = !state.showLineLabels; syncControlsUI(); renderActiveViz(); }
+        else if (act === 'hud') { cycleHudMode(); }
+        else if (act === 'corridor') { state.showEnvelope = !state.showEnvelope; syncControlsUI(); renderActiveViz(); }
+        else if (act === 'athletes') { closeAllPopovers(); openPickerDrawer('ds'); }
+        else if (act === 'benchmarks') { closeAllPopovers(); openPickerDrawer('bench'); }
+        else if (act === 'cmd') { closeAllPopovers(); openCommandPalette(); }
+        else if (act === 'replay') { closeAllPopovers(); openAnchoredPopover(replayPop, btnReplay); }
+        else if (act === 'resetzoom') { resetActiveChartZoom(); closeAllPopovers(); }
+        else if (act === 'cinema') { toggleCinemaMode(); closeAllPopovers(); }
+        else if (act === 'dock') { closeAllPopovers(); toggleSidebarDocked(); }
+        else if (act === 'fullscreen') { closeAllPopovers(); toggleFullscreen(); }
+      });
+    });
+
+    // Step buttons (Target & Replay)
+    document.querySelectorAll('.target-step-btn').forEach((btn) => {
+      btn.addEventListener('click', () => stepTarget(Number(btn.dataset.step)));
+    });
+    document.querySelectorAll('.scrub-step-btn').forEach((btn) => {
+      btn.addEventListener('click', () => stepScrub(Number(btn.dataset.scrubStep)));
+    });
+
+    // Edition & Mode & Y-Mode
     document.getElementById('editionSelect').addEventListener('change', (e) => {
       state.scrubHours = 24.0;
       switchEdition(e.target.value, false);
     });
-
     document.getElementById('mode24h').addEventListener('click', () => {
       state.mode = '24h';
       state.activePresetId = null;
@@ -949,22 +1680,24 @@
       state.activePresetId = null;
       renderAll();
     });
-
-    document.getElementById('yModeTarget').addEventListener('click', () => {
-      state.yMode = 'target';
-      renderAll();
-    });
-    document.getElementById('yModeAbs').addEventListener('click', () => {
-      state.yMode = 'absolute';
-      renderAll();
-    });
-    document.getElementById('yModeShape').addEventListener('click', () => {
-      state.yMode = 'shape';
-      renderAll();
+    document.getElementById('yModeTarget').addEventListener('click', () => { state.yMode = 'target'; renderAll(); });
+    document.getElementById('yModeAbs').addEventListener('click', () => { state.yMode = 'absolute'; renderAll(); });
+    document.getElementById('yModeShape').addEventListener('click', () => { state.yMode = 'shape'; renderAll(); });
+    document.querySelectorAll('.ymode-mirror-btn').forEach((btn) => {
+      btn.addEventListener('click', () => { state.yMode = btn.dataset.ymode; renderAll(); });
     });
 
+    // On-chart display toggles
+    document.getElementById('btnLineLabels').addEventListener('click', () => {
+      state.showLineLabels = !state.showLineLabels;
+      syncControlsUI();
+      renderActiveViz();
+      showToast(state.showLineLabels ? 'Line labels ON' : 'Line labels OFF');
+    });
+    document.getElementById('btnHudMode').addEventListener('click', cycleHudMode);
     document.getElementById('chkCohortEnvelope').addEventListener('change', (e) => {
       state.showEnvelope = e.target.checked;
+      syncContextMenuUI();
       renderActiveViz();
     });
 
@@ -990,7 +1723,7 @@
     targetInput.addEventListener('input', commitTargetInput);
     targetInput.addEventListener('change', commitTargetInput);
     targetInput.addEventListener('blur', () => syncControlsUI());
-    targetInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') commitTargetInput(); });
+    targetInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') { commitTargetInput(); closeAllPopovers(); } });
     targetSlider.addEventListener('input', () => {
       state.activePresetId = null;
       if (state.mode === '24h') {
@@ -1010,6 +1743,7 @@
       stopReplay();
       state.scrubHours = 24.0;
       renderAll();
+      showToast('Clock → LIVE / Full');
     });
     document.getElementById('btnPlayReplay').addEventListener('click', () => {
       if (state.playTimer) {
@@ -1020,25 +1754,20 @@
       }
     });
 
-    // Pre-race quick simulation buttons
-    document.getElementById('btnSim2025').addEventListener('click', () => {
-      state.scrubHours = 14.5;
-      state.selectedDsPids.clear();
-      switchEdition('2025', true);
+    // Pre-race quick simulation buttons (banner + replay popover)
+    document.getElementById('btnSim2025').addEventListener('click', () => runSim('2025'));
+    document.getElementById('btnSim2021').addEventListener('click', () => runSim('2021'));
+    document.getElementById('btnShow2026PBs').addEventListener('click', () => runSim('2026pbs'));
+    document.getElementById('btnDismissPreRace').addEventListener('click', () => {
+      state.preRaceDismissed = true;
+      updatePreRaceBanner();
+      requestAnimationFrame(() => resizeCharts());
     });
-    document.getElementById('btnSim2021').addEventListener('click', () => {
-      state.scrubHours = 16.0;
-      state.target24hMi = 173.02;
-      state.selectedDsPids.clear();
-      switchEdition('2021', true);
+    document.getElementById('btnBannerSync').addEventListener('click', () => {
+      if (state.editionYear === '2026') liveClient.refreshSnapshot(true);
     });
-    document.getElementById('btnShow2026PBs').addEventListener('click', () => {
-      applyStoryPreset('intl_masters_watch', false);
-      state.benchFilterCat = 'ds2026_entrant_pb';
-      document.querySelectorAll('.cat-chip').forEach((c) => {
-        c.classList.toggle('active', c.dataset.cat === 'ds2026_entrant_pb');
-      });
-      renderAll();
+    document.querySelectorAll('[data-sim]').forEach((btn) => {
+      btn.addEventListener('click', () => runSim(btn.dataset.sim));
     });
 
     // DS Picker filters
@@ -1131,29 +1860,61 @@
         wrap.style.overflowX = 'auto';
         chart.style.width = '1400px';
         Plotly.relayout('chartForesight', { width: 1400 });
-        btn.textContent = '⤢ Fit to screen';
+        btn.textContent = '⤢ Fit';
       } else {
         wrap.style.overflowX = '';
         chart.style.width = '';
         Plotly.relayout('chartForesight', { width: null, autosize: true });
         Plotly.Plots.resize('chartForesight');
-        btn.textContent = '↔ Wide mode';
+        btn.textContent = '↔ Wide';
       }
     });
 
-    // Broadcast view toggle
-    document.getElementById('btnBroadcast').addEventListener('click', () => {
-      state.broadcastMode = !state.broadcastMode;
-      syncControlsUI();
-      requestAnimationFrame(() => resizeCharts());
+    // Studio chrome buttons
+    document.getElementById('btnCmdTrigger').addEventListener('click', openCommandPalette);
+    document.getElementById('btnCinema').addEventListener('click', () => toggleCinemaMode());
+    document.getElementById('btnFullscreen').addEventListener('click', toggleFullscreen);
+    document.getElementById('btnShortcuts').addEventListener('click', () => {
+      document.getElementById('shortcutsDialog').showModal();
     });
-
-    // Refresh Now
     document.getElementById('btnRefreshNow').addEventListener('click', () => {
       if (state.editionYear === '2026') {
         liveClient.refreshSnapshot(true);
+        showToast('Syncing live snapshot…');
       }
     });
+
+    // Command palette events
+    const cmdDlg = document.getElementById('cmdDialog');
+    const cmdInp = document.getElementById('cmdInput');
+    document.getElementById('btnCloseCmd').addEventListener('click', () => cmdDlg.close());
+    cmdDlg.addEventListener('click', (e) => { if (e.target === cmdDlg) cmdDlg.close(); });
+    cmdInp.addEventListener('input', () => {
+      state.cmdSelectedIdx = 0;
+      renderCmdResults(cmdInp.value);
+    });
+    cmdInp.addEventListener('keydown', (e) => {
+      if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        state.cmdSelectedIdx = Math.min(state.cmdItems.length - 1, state.cmdSelectedIdx + 1);
+        renderCmdResults(cmdInp.value);
+      } else if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        state.cmdSelectedIdx = Math.max(0, state.cmdSelectedIdx - 1);
+        renderCmdResults(cmdInp.value);
+      } else if (e.key === 'Enter') {
+        e.preventDefault();
+        const item = state.cmdItems[state.cmdSelectedIdx];
+        if (item) {
+          cmdDlg.close();
+          item.run();
+        }
+      }
+    });
+
+    // Shortcuts dialog backdrop close
+    const scDlg = document.getElementById('shortcutsDialog');
+    scDlg.addEventListener('click', (e) => { if (e.target === scDlg) scDlg.close(); });
 
     // Settings dialog
     const dlg = document.getElementById('settingsDialog');
@@ -1177,6 +1938,79 @@
         dlg.close();
       } catch (err) {
         window.alert('Invalid JSON snapshot: ' + err.message);
+      }
+    });
+
+    // Cinema top-edge peek
+    document.addEventListener('mousemove', (e) => {
+      if (!state.cinemaMode) return;
+      const popOpen = targetPop.matches(':popover-open') || replayPop.matches(':popover-open');
+      if (e.clientY <= 16 || popOpen) {
+        if (state.peekHideTimer) { clearTimeout(state.peekHideTimer); state.peekHideTimer = null; }
+        document.body.classList.add('topbar-peek');
+      } else if (e.clientY > 70 && !popOpen && document.body.classList.contains('topbar-peek')) {
+        if (!state.peekHideTimer) {
+          state.peekHideTimer = setTimeout(() => {
+            document.body.classList.remove('topbar-peek');
+            state.peekHideTimer = null;
+          }, 600);
+        }
+      }
+    });
+
+    document.addEventListener('fullscreenchange', () => {
+      requestAnimationFrame(() => resizeCharts());
+    });
+
+    // Global keyboard operator shortcuts
+    document.addEventListener('keydown', (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        openCommandPalette();
+        return;
+      }
+      const tag = document.activeElement?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || document.activeElement?.isContentEditable) {
+        return;
+      }
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+
+      const k = e.key.toLowerCase();
+      if (k === '1') selectTab('foresight');
+      else if (k === '2') selectTab('cushion');
+      else if (k === '3') selectTab('pace');
+      else if (k === '4') selectTab('milestones');
+      else if (k === 't') { e.preventDefault(); toggleAnchoredPopover(targetPop, btnTarget); }
+      else if (k === 'r') { e.preventDefault(); toggleAnchoredPopover(replayPop, btnReplay); }
+      else if (k === 'a') { e.preventDefault(); openPickerDrawer('ds'); }
+      else if (k === 'b') { e.preventDefault(); openPickerDrawer('bench'); }
+      else if (k === '/') { e.preventDefault(); openCommandPalette(); }
+      else if (k === '[') stepTarget(e.shiftKey ? -5 : -1);
+      else if (k === ']') stepTarget(e.shiftKey ? 5 : 1);
+      else if (k === 'm') {
+        state.mode = state.mode === '24h' ? '100mi' : '24h';
+        state.activePresetId = null;
+        renderAll();
+        showToast(`Mode → ${state.mode === '24h' ? '24-Hour' : '100-Mile'}`);
+      } else if (k === 'y') cycleYMode();
+      else if (k === 'l') {
+        state.showLineLabels = !state.showLineLabels;
+        syncControlsUI();
+        renderActiveViz();
+        showToast(state.showLineLabels ? 'Line labels ON' : 'Line labels OFF');
+      } else if (k === 'k') cycleHudMode();
+      else if (k === 'e') {
+        state.showEnvelope = !state.showEnvelope;
+        syncControlsUI();
+        renderActiveViz();
+        showToast(state.showEnvelope ? 'Corridor ON' : 'Corridor OFF');
+      } else if (k === 'd') toggleSidebarDocked();
+      else if (k === 'c') toggleCinemaMode();
+      else if (k === 'f') toggleFullscreen();
+      else if (k === '0') resetActiveChartZoom();
+      else if (e.key === '?') {
+        e.preventDefault();
+        document.getElementById('shortcutsDialog').showModal();
       }
     });
   }

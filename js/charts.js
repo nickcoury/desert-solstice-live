@@ -17,25 +17,35 @@
   const TARGET_LINE_COLOR = '#fde047';
 
   const BASE_LAYOUT = {
-    paper_bgcolor: '#171d26',
-    plot_bgcolor: '#0f1419',
+    paper_bgcolor: '#141a23',
+    plot_bgcolor: '#0b0f15',
     autosize: true,
     font: {
       color: '#e6edf3',
-      size: 12,
+      size: 13.5,
       family: '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif',
     },
-    margin: { l: 64, r: 24, t: 36, b: 52 },
-    xaxis: { gridcolor: '#263140', zerolinecolor: '#3a4655' },
-    yaxis: { gridcolor: '#263140', zerolinecolor: '#3a4655' },
+    margin: { l: 68, r: 24, t: 38, b: 52 },
+    xaxis: {
+      gridcolor: '#1d2735',
+      zerolinecolor: '#3a4655',
+      tickfont: { size: 12.5, color: '#cbd5e1' },
+      title: { font: { size: 13.5, color: '#cbd5e1' } },
+    },
+    yaxis: {
+      gridcolor: '#1d2735',
+      zerolinecolor: '#3a4655',
+      tickfont: { size: 12.5, color: '#cbd5e1' },
+      title: { font: { size: 13.5, color: '#cbd5e1' } },
+    },
     legend: {
       orientation: 'h',
       yanchor: 'bottom',
       y: 1.02,
       xanchor: 'left',
       x: 0,
-      bgcolor: 'rgba(15,20,25,0.65)',
-      font: { size: 11 },
+      bgcolor: 'rgba(11,15,21,0.72)',
+      font: { size: 12, color: '#e6edf3' },
     },
     hovermode: 'closest',
   };
@@ -47,16 +57,101 @@
     modeBarButtonsToRemove: ['lasso2d', 'select2d'],
   };
 
-  function makeLayout(overrides) {
+  function normalizeAxisTitle(val, size) {
+    if (typeof val === 'string') {
+      return { text: val, font: { size, color: '#cbd5e1' } };
+    }
+    return val;
+  }
+
+  function makeLayout(overrides, cinemaMode = false) {
     const base = structuredClone(BASE_LAYOUT);
+    const titleSize = cinemaMode ? 15 : 13.5;
+    const tickSize = cinemaMode ? 14 : 12.5;
+    base.font.size = cinemaMode ? 15 : 13.5;
+    base.legend.font.size = cinemaMode ? 13 : 12;
+    base.xaxis.tickfont.size = tickSize;
+    base.yaxis.tickfont.size = tickSize;
+    base.xaxis.title.font.size = titleSize;
+    base.yaxis.title.font.size = titleSize;
+
     for (const [k, v] of Object.entries(overrides || {})) {
-      if (v && typeof v === 'object' && !Array.isArray(v) && base[k] && typeof base[k] === 'object') {
+      if ((k === 'xaxis' || k === 'yaxis') && v && typeof v === 'object') {
+        const copy = Object.assign({}, v);
+        if (copy.title !== undefined) copy.title = normalizeAxisTitle(copy.title, titleSize);
+        Object.assign(base[k], copy);
+      } else if (v && typeof v === 'object' && !Array.isArray(v) && base[k] && typeof base[k] === 'object') {
         Object.assign(base[k], v);
       } else {
         base[k] = v;
       }
     }
     return base;
+  }
+
+  function shortRunnerName(fullName, year, isLive) {
+    const parts = String(fullName || '').trim().split(/\s+/);
+    const last = parts.length > 1 ? parts[parts.length - 1] : parts[0];
+    if (isLive) return `★ ${last}`;
+    return `${last} '${String(year || '').slice(-2)}`;
+  }
+
+  function buildDirectLineLabels(labelItems, yVals, opts) {
+    if (!labelItems.length) return [];
+    const cinemaMode = !!opts.cinemaMode;
+    const finiteY = yVals.filter((v) => isFinite(v));
+    let yMin = finiteY.length ? Math.min(...finiteY) : -10;
+    let yMax = finiteY.length ? Math.max(...finiteY) : 10;
+    if (opts.includeZero && yMin > 0) yMin = 0;
+    if (opts.includeZero && yMax < 0) yMax = 0;
+    const span = Math.max(yMax - yMin, 1);
+    const minGap = span * (cinemaMode ? 0.068 : 0.056);
+
+    const sorted = labelItems
+      .filter((it) => isFinite(it.y) && isFinite(it.x))
+      .map((it) => Object.assign({}, it, { adjY: it.y }))
+      .sort((a, b) => a.adjY - b.adjY);
+
+    if (!opts.peakMode) {
+      // Two-pass vertical relaxation so adjacent endpoint pills never collide
+      for (let i = 1; i < sorted.length; i++) {
+        if (sorted[i].adjY - sorted[i - 1].adjY < minGap) {
+          sorted[i].adjY = sorted[i - 1].adjY + minGap;
+        }
+      }
+      const totalPush = sorted.length
+        ? Math.max(0, sorted[sorted.length - 1].adjY - Math.max(yMax, sorted[sorted.length - 1].y))
+        : 0;
+      if (totalPush > 0) {
+        for (const it of sorted) it.adjY -= totalPush * 0.5;
+      }
+      for (let i = sorted.length - 2; i >= 0; i--) {
+        if (sorted[i + 1].adjY - sorted[i].adjY < minGap) {
+          sorted[i].adjY = sorted[i + 1].adjY - minGap;
+        }
+      }
+    }
+
+    return sorted.map((it) => ({
+      x: it.x,
+      y: it.adjY,
+      xref: 'x',
+      yref: 'y',
+      xanchor: it.xanchor || 'left',
+      yanchor: it.yanchor || 'middle',
+      xshift: it.xshift != null ? it.xshift : 7,
+      yshift: it.yshift || 0,
+      text: `<b>${it.text}</b>`,
+      showarrow: false,
+      font: {
+        color: it.isLive ? '#ffffff' : it.color,
+        size: cinemaMode ? 12.5 : 11.2,
+      },
+      bgcolor: 'rgba(11, 15, 21, 0.90)',
+      bordercolor: it.color,
+      borderwidth: it.isLive ? 2 : 1.3,
+      borderpad: 3,
+    }));
   }
 
   function makePaceTicks(minSec, maxSec) {
@@ -106,13 +201,18 @@
     const {
       mode, yMode: rawYMode, targetMi, targetHours, activeRunners,
       selectedBenchmarks, cohortEnvelope, showEnvelope, scrubHours, wideWidth,
+      showLineLabels: rawShowLabels, cinemaMode: rawCinema,
     } = ctx;
+    const showLineLabels = rawShowLabels !== false;
+    const cinemaMode = !!rawCinema;
     const yMode = rawYMode === 'relative' ? 'target' : (rawYMode || 'target');
     const isAbs = yMode === 'absolute';
     const isShape = yMode === 'shape';
     const isScrubbing = scrubHours != null && scrubHours < 23.99;
 
     const traces = [];
+    const labelItems = [];
+    const allYVals = [];
     const targetVal = mode === '24h' ? targetMi : targetHours;
 
     // Optional faint background negative/even cohort envelope (always shape-centered on 0 or shifted onto Target)
@@ -187,12 +287,49 @@
         y: ser.y,
         mode: 'lines',
         type: 'scatter',
-        line: { color, width: 2, dash: idx % 2 === 0 ? 'dash' : 'dot' },
-        opacity: 0.9,
+        line: { color, width: 2.6, dash: idx % 2 === 0 ? 'dash' : 'dot' },
+        opacity: 0.92,
         name: label,
         text: ser.hover.map((h) => `<b>${b.name} — ${b.year} ${b.series}</b><br>${h}`),
         hovertemplate: '%{text}<extra></extra>',
       });
+
+      ser.y.forEach((v) => { if (isFinite(v)) allYVals.push(v); });
+      if (showLineLabels && ser.x.length) {
+        const lastIdx = ser.x.length - 1;
+        const shortName = shortRunnerName(b.name, b.year, false);
+        const unit = mode === '24h' ? ' mi' : ' min';
+        if (isShape && ser.x.length > 2) {
+          let peakIdx = 1;
+          for (let i = 1; i < ser.y.length - 1; i++) {
+            if (Math.abs(ser.y[i]) > Math.abs(ser.y[peakIdx])) peakIdx = i;
+          }
+          const py = Math.abs(ser.y[peakIdx]) < 0.05 ? 0 : ser.y[peakIdx];
+          labelItems.push({
+            x: ser.x[peakIdx],
+            y: py,
+            xanchor: 'center',
+            yanchor: py >= 0 ? 'bottom' : 'top',
+            xshift: 0,
+            yshift: py >= 0 ? 5 : -5,
+            text: `${shortName} ${py >= 0 ? '+' : ''}${py.toFixed(1)}${unit}`,
+            color,
+            isLive: false,
+          });
+        } else {
+          const g = Math.abs(ser.gap[lastIdx]) < 0.05 ? 0 : ser.gap[lastIdx];
+          const valStr = isAbs
+            ? (mode === '24h' ? `${ser.actual[lastIdx].toFixed(1)} mi` : DSDataEngine.fmtHoursToHMS(ser.actual[lastIdx]))
+            : `${g >= 0 ? '+' : ''}${g.toFixed(1)}${unit}`;
+          labelItems.push({
+            x: ser.x[lastIdx],
+            y: ser.y[lastIdx],
+            text: `${shortName} ${valStr}`,
+            color,
+            isLive: false,
+          });
+        }
+      }
 
       if (isScrubbing) {
         let dotX = null;
@@ -271,11 +408,47 @@
         y: ser.y,
         mode: 'lines',
         type: 'scatter',
-        line: { color, width: 3.4 },
+        line: { color, width: 4.0 },
         name: label,
         text: ser.hover.map((h) => `<b>${runner.name} (#${runner.bib || '?'})</b><br>${h}`),
         hovertemplate: '%{text}<extra></extra>',
       });
+
+      ser.y.forEach((v) => { if (isFinite(v)) allYVals.push(v); });
+      if (showLineLabels && ser.x.length) {
+        const shortName = shortRunnerName(runner.name, ctx.editionYear, true);
+        const unit = mode === '24h' ? ' mi' : ' min';
+        if (isShape && ser.x.length > 2) {
+          let peakIdx = 1;
+          for (let i = 1; i < ser.y.length - 1; i++) {
+            if (Math.abs(ser.y[i]) > Math.abs(ser.y[peakIdx])) peakIdx = i;
+          }
+          const py = Math.abs(ser.y[peakIdx]) < 0.05 ? 0 : ser.y[peakIdx];
+          labelItems.push({
+            x: ser.x[peakIdx],
+            y: py,
+            xanchor: 'center',
+            yanchor: py >= 0 ? 'bottom' : 'top',
+            xshift: 0,
+            yshift: py >= 0 ? 6 : -6,
+            text: `${shortName} ${py >= 0 ? '+' : ''}${py.toFixed(1)}${unit}`,
+            color,
+            isLive: true,
+          });
+        } else {
+          const g = Math.abs(ser.gap[lastIdx]) < 0.05 ? 0 : ser.gap[lastIdx];
+          const valStr = isAbs
+            ? (mode === '24h' ? `${ser.actual[lastIdx].toFixed(1)} mi` : DSDataEngine.fmtHoursToHMS(ser.actual[lastIdx]))
+            : `${g >= 0 ? '+' : ''}${g.toFixed(1)}${unit}`;
+          labelItems.push({
+            x: ser.x[lastIdx],
+            y: ser.y[lastIdx],
+            text: `${shortName} ${valStr}`,
+            color,
+            isLive: true,
+          });
+        }
+      }
 
       traces.push({
         x: [ser.x[lastIdx]],
@@ -284,8 +457,8 @@
         type: 'scatter',
         marker: {
           color,
-          size: 10,
-          line: { color: '#0f1419', width: 2 },
+          size: 11,
+          line: { color: '#0b0f15', width: 2 },
         },
         showlegend: false,
         text: [`<b>${runner.name} (Current)</b><br>${ser.hover[lastIdx]}`],
@@ -331,6 +504,7 @@
     }
 
     const endX = mode === '24h' ? 24 : 100;
+    const padRightForLabels = showLineLabels && !isShape;
     const shapes = [
       isAbs
         ? {
@@ -341,7 +515,7 @@
             x1: endX,
             y0: 0,
             y1: targetVal,
-            line: { color: TARGET_LINE_COLOR, dash: 'longdashdot', width: 2.0 },
+            line: { color: TARGET_LINE_COLOR, dash: 'longdashdot', width: 2.2 },
           }
         : {
             type: 'line',
@@ -350,7 +524,7 @@
             x1: 1,
             y0: 0,
             y1: 0,
-            line: { color: TARGET_LINE_COLOR, dash: 'longdashdot', width: 2.0 },
+            line: { color: TARGET_LINE_COLOR, dash: 'longdashdot', width: 2.2 },
           },
     ];
     const annotations = [
@@ -364,22 +538,46 @@
             yanchor: 'bottom',
             text: refLabel,
             showarrow: false,
-            font: { color: TARGET_LINE_COLOR, size: 11 },
-            bgcolor: 'rgba(15, 20, 25, 0.85)',
+            font: { color: TARGET_LINE_COLOR, size: cinemaMode ? 12.5 : 11.5 },
+            bgcolor: 'rgba(11, 15, 21, 0.88)',
           }
-        : {
-            xref: 'paper',
-            x: 0.99,
-            y: 0,
-            yref: 'y',
-            xanchor: 'right',
-            yanchor: 'bottom',
-            text: refLabel,
-            showarrow: false,
-            font: { color: TARGET_LINE_COLOR, size: 11 },
-            bgcolor: 'rgba(15, 20, 25, 0.85)',
-          },
+        : padRightForLabels
+          ? {
+              xref: 'x',
+              x: mode === '24h' ? 23.8 : 99.0,
+              y: 0,
+              yref: 'y',
+              xanchor: 'right',
+              yanchor: 'bottom',
+              text: refLabel,
+              showarrow: false,
+              font: { color: TARGET_LINE_COLOR, size: cinemaMode ? 12.5 : 11.5 },
+              bgcolor: 'rgba(11, 15, 21, 0.88)',
+            }
+          : {
+              xref: 'paper',
+              x: 0.99,
+              y: 0,
+              yref: 'y',
+              xanchor: 'right',
+              yanchor: 'bottom',
+              text: refLabel,
+              showarrow: false,
+              font: { color: TARGET_LINE_COLOR, size: cinemaMode ? 12.5 : 11.5 },
+              bgcolor: 'rgba(11, 15, 21, 0.88)',
+            },
     ];
+
+    if (showLineLabels && labelItems.length) {
+      allYVals.push(isAbs ? targetVal : 0);
+      annotations.push(
+        ...buildDirectLineLabels(labelItems, allYVals, {
+          cinemaMode,
+          peakMode: isShape,
+          includeZero: !isAbs,
+        })
+      );
+    }
 
     if (mode === '24h' && isScrubbing) {
       shapes.push({
@@ -390,7 +588,7 @@
         x1: scrubHours,
         y0: 0,
         y1: 1,
-        line: { color: '#22d3ee', dash: 'dash', width: 1.6 },
+        line: { color: '#22d3ee', dash: 'dash', width: 1.8 },
       });
       annotations.push({
         x: scrubHours,
@@ -401,27 +599,38 @@
         yanchor: 'top',
         text: `Clock: ${scrubHours.toFixed(2)}h`,
         showarrow: false,
-        font: { color: '#22d3ee', size: 11 },
-        bgcolor: 'rgba(15, 20, 25, 0.85)',
+        font: { color: '#22d3ee', size: cinemaMode ? 13 : 11.5 },
+        bgcolor: 'rgba(11, 15, 21, 0.9)',
       });
     }
 
     const layout = makeLayout(Object.assign({
-      xaxis: {
+      margin: { l: 68, r: padRightForLabels ? 18 : 24, t: 38, b: 52 },
+      xaxis: Object.assign({
         title: mode === '24h' ? 'Elapsed Hours' : 'Miles Covered',
-        range: mode === '24h' ? [0, 24.3] : [0, 101.5],
-      },
+        range: padRightForLabels
+          ? (mode === '24h' ? [0, 28.4] : [0, 117.5])
+          : (mode === '24h' ? [0, 24.4] : [0, 102.0]),
+      }, padRightForLabels ? (
+        mode === '24h'
+          ? { tickmode: 'array', tickvals: [0, 4, 8, 12, 16, 20, 24], ticktext: ['0h', '4h', '8h', '12h', '16h', '20h', '24h'] }
+          : { tickmode: 'array', tickvals: [0, 20, 40, 60, 80, 100], ticktext: ['0', '20', '40', '60', '80', '100 mi'] }
+      ) : {}),
       yaxis: yAxisCfg,
       shapes,
       annotations,
-    }, wideWidth ? { width: wideWidth, autosize: false } : { autosize: true }));
+    }, wideWidth ? { width: wideWidth, autosize: false } : { autosize: true }), cinemaMode);
 
     Plotly.react(containerId, traces, layout, PLOT_CFG);
     return traces.length;
   }
 
   function renderCushionAndRequired(cushionId, reqId, ctx) {
-    const { mode, yMode: rawYMode, targetMi, targetHours, activeRunners, selectedBenchmarks, scrubHours, wideWidth } = ctx;
+    const {
+      mode, yMode: rawYMode, targetMi, targetHours, activeRunners,
+      selectedBenchmarks, scrubHours, wideWidth, cinemaMode: rawCinema,
+    } = ctx;
+    const cinemaMode = !!rawCinema;
     const isShape = rawYMode === 'shape';
     const isScrubbing = scrubHours != null && scrubHours < 23.99;
     const cushionTraces = [];
@@ -470,7 +679,7 @@
           y: res.cushion,
           mode: 'lines',
           type: 'scatter',
-          line: { color, width: isBench ? 1.8 : 3.0, dash: isBench ? 'dash' : 'solid' },
+          line: { color, width: isBench ? 2.3 : 3.6, dash: isBench ? 'dash' : 'solid' },
           name: prefix,
           text: res.hoverCushion.map((h) => `<b>${prefix}</b><br>${h}`),
           hovertemplate: '%{text}<extra></extra>',
@@ -486,7 +695,7 @@
           mode: 'lines',
           type: 'scatter',
           connectgaps: false,
-          line: { color, width: isBench ? 1.8 : 3.0, dash: isBench ? 'dash' : 'solid' },
+          line: { color, width: isBench ? 2.3 : 3.6, dash: isBench ? 'dash' : 'solid' },
           name: prefix,
           text: res.hoverReq.map((h) => `<b>${prefix}</b><br>${h}`),
           hovertemplate: '%{text}<extra></extra>',
@@ -537,7 +746,7 @@
           zerolinecolor: TARGET_LINE_COLOR,
         },
         shapes: cushionShapes,
-      }, sizeOverride)),
+      }, sizeOverride), cinemaMode),
       PLOT_CFG
     );
 
@@ -565,10 +774,10 @@
           xanchor: 'right', yanchor: 'bottom',
           text: `even target pace → ${DSDataEngine.fmtPace(targetPaceSec)}/mi`,
           showarrow: false,
-          font: { color: TARGET_LINE_COLOR, size: 11 },
-          bgcolor: 'rgba(15,20,25,0.85)',
+          font: { color: TARGET_LINE_COLOR, size: cinemaMode ? 12.5 : 11.5 },
+          bgcolor: 'rgba(11,15,21,0.88)',
         }],
-      }, sizeOverride)),
+      }, sizeOverride), cinemaMode),
       PLOT_CFG
     );
   }
@@ -577,10 +786,14 @@
     const {
       mode, targetMi, targetHours, activeRunners,
       selectedBenchmarks, paceWindow, paceXAxis, wideWidth,
+      showLineLabels: rawShowLabels, cinemaMode: rawCinema,
     } = ctx;
+    const showLineLabels = rawShowLabels !== false;
+    const cinemaMode = !!rawCinema;
 
     const traces = [];
     const movingPaces = [];
+    const labelItems = [];
     const pendingStopTraces = [];
     const stopSummary = [];
     const singleMode = activeRunners.length + selectedBenchmarks.length === 1;
@@ -631,11 +844,25 @@
           y: res.movingPaceSec,
           mode: 'lines',
           type: 'scatter',
-          line: { color, width: isBench ? 1.8 : 2.8, dash: isBench ? 'dash' : 'solid' },
+          line: { color, width: isBench ? 2.3 : 3.6, dash: isBench ? 'dash' : 'solid' },
           name: `${name} (${res.isHighRes ? 'moving' : 'blocks'})`,
           text: res.hover.map((h) => `<b>${name}</b><br>${h}`),
           hovertemplate: '%{text}<extra></extra>',
         });
+      }
+
+      if (showLineLabels && res.x.length && !singleMode) {
+        const lastIdx = res.x.length - 1;
+        const py = res.movingPaceSec[lastIdx];
+        if (py != null && isFinite(py)) {
+          labelItems.push({
+            x: res.x[lastIdx],
+            y: py,
+            text: `${shortRunnerName(runner.name, isBench ? runner.year : ctx.editionYear, !isBench)} ${DSDataEngine.fmtPace(py)}`,
+            color,
+            isLive: !isBench,
+          });
+        }
       }
 
       if (res.stopPts.x.length && paceWindow <= 3) {
@@ -687,17 +914,34 @@
       makePaceTicks(minDisp, maxDisp)
     );
 
+    const paceAnnotations = [];
+    let xMaxPace = null;
+    if (showLineLabels && labelItems.length) {
+      const xs = labelItems.map((it) => it.x);
+      xMaxPace = Math.max(...xs) * 1.14;
+      paceAnnotations.push(
+        ...buildDirectLineLabels(labelItems, [minDisp, maxDisp], {
+          cinemaMode,
+          peakMode: false,
+        })
+      );
+    }
+
     Plotly.react(
       containerId,
       traces,
       makeLayout(Object.assign({
-        xaxis: { title: paceXAxis === 'hours' ? 'Elapsed Hours' : 'Miles Covered' },
+        xaxis: Object.assign(
+          { title: paceXAxis === 'hours' ? 'Elapsed Hours' : 'Miles Covered' },
+          xMaxPace ? { range: [0, xMaxPace] } : {}
+        ),
         yaxis: yCfg,
         shapes: [{
           type: 'line', xref: 'paper', x0: 0, x1: 1, y0: targetPaceSec, y1: targetPaceSec,
-          line: { color: TARGET_LINE_COLOR, dash: 'longdashdot', width: 1.6 },
+          line: { color: TARGET_LINE_COLOR, dash: 'longdashdot', width: 2.0 },
         }],
-      }, wideWidth ? { width: wideWidth, autosize: false } : { autosize: true })),
+        annotations: paceAnnotations,
+      }, wideWidth ? { width: wideWidth, autosize: false } : { autosize: true }), cinemaMode),
       PLOT_CFG
     );
 

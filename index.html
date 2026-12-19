@@ -4,168 +4,325 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="dark">
-  <title>Desert Solstice Live — Pacing &amp; Record Watch</title>
-  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Ccircle cx='32' cy='32' r='28' fill='%230f1419' stroke='%232ec4b6' stroke-width='6'/%3E%3Cpath d='M16 42 L28 36 L38 24 L48 16' fill='none' stroke='%23f4c430' stroke-width='5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
-  <link rel="stylesheet" href="css/style.css?v=2">
+  <title>Desert Solstice Live — Broadcast Pacing Console</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Ccircle cx='32' cy='32' r='28' fill='%230b0f15' stroke='%232ec4b6' stroke-width='6'/%3E%3Cpath d='M16 42 L28 36 L38 24 L48 16' fill='none' stroke='%23fde047' stroke-width='5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="css/style.css?v=5">
   <script src="lib/plotly.min.js"></script>
 </head>
 <body>
-  <header class="topbar">
-    <div class="brand-wrap">
-      <div class="brand-title">Desert Solstice Live · Pacing &amp; Record Watch</div>
-      <div class="brand-sub">
-        Aravaipa Running 400m Track ·
-        <a href="https://live.aravaiparunning.com/#/desert_solstice-2026" target="_blank" rel="noopener">Official Timing Feed ↗</a>
-      </div>
-    </div>
+  <div id="topHoverZone" class="top-hover-zone" aria-hidden="true"></div>
 
-    <div class="status-cluster">
+  <header class="topbar" id="topbar">
+    <div class="brand-cluster">
+      <div class="brand-wrap">
+        <span class="brand-title">DS Live</span>
+        <a class="brand-feed-link" href="https://live.aravaiparunning.com/#/desert_solstice-2026" target="_blank" rel="noopener" title="Open official Aravaipa Live feed">↗</a>
+      </div>
       <span id="liveBadge" class="status-pill status-idle" title="Live WebSocket + GitHub Snapshot Sync status">
         <span class="dot"></span>
-        <span id="liveBadgeText">Initializing…</span>
+        <span id="liveBadgeText">Init…</span>
       </span>
       <span id="countdownBadge" class="countdown-pill" hidden></span>
-      <button type="button" id="btnRefreshNow" class="btn-ghost" title="Fetch latest live snapshot immediately">↻ Sync</button>
-      <button type="button" id="btnBroadcast" class="btn-ghost" title="Toggle full-width broadcast view (hides picker sidebar)">⛶ Broadcast View</button>
-      <button type="button" id="btnSettings" class="btn-ghost" title="Live feed &amp; proxy settings">⚙</button>
+    </div>
+
+    <div class="viz-tablist" role="tablist" focusgroup="tablist nomemory" aria-label="Broadcast visualizations">
+      <button type="button" role="tab" id="tab-foresight" aria-selected="true" focusgroupstart data-viz="foresight"><span class="kbd-mini">1</span> Pacing vs Target</button>
+      <button type="button" role="tab" id="tab-cushion" aria-selected="false" data-viz="cushion"><span class="kbd-mini">2</span> Cushion &amp; Req</button>
+      <button type="button" role="tab" id="tab-pace" aria-selected="false" data-viz="pace"><span class="kbd-mini">3</span> Rolling Pace</button>
+      <button type="button" role="tab" id="tab-milestones" aria-selected="false" data-viz="milestones"><span class="kbd-mini">4</span> Splits</button>
+    </div>
+
+    <div class="studio-actions">
+      <button type="button" id="btnRunnersTrigger" class="btn-studio" aria-expanded="false" aria-controls="pickerDrawer" title="Pick athletes &amp; historical benchmarks (A / B)">
+        <span>Athletes &amp; Refs</span>
+        <span id="activeCountPill" class="pill-count">4</span>
+      </button>
+      <button type="button" id="btnTargetTrigger" class="btn-studio btn-target-pill" aria-expanded="false" aria-controls="targetPopover" title="Target, discipline &amp; story presets (T)">
+        <span id="topTargetSummary">24h · 173.02 mi</span>
+        <span class="caret" aria-hidden="true">▾</span>
+      </button>
+      <button type="button" id="btnReplayTrigger" class="btn-studio" aria-expanded="false" aria-controls="replayPopover" title="Edition, race clock &amp; replay scrubber (R)">
+        <span id="topReplaySummary">DS 2026 · LIVE</span>
+        <span class="caret" aria-hidden="true">▾</span>
+      </button>
+      <button type="button" id="btnCmdTrigger" class="btn-icon" title="Quick search &amp; command launcher (/ or Ctrl+K)" aria-label="Open command search">⌘K</button>
+      <button type="button" id="btnCinema" class="btn-icon" title="Cinema mode: auto-hide top bar for clean stream (C)" aria-label="Toggle cinema mode" aria-pressed="false">🎥</button>
+      <button type="button" id="btnFullscreen" class="btn-icon" title="Toggle fullscreen (F)" aria-label="Toggle fullscreen">⛶</button>
+      <button type="button" id="btnShortcuts" class="btn-icon" title="Keyboard &amp; touchpad shortcuts (?)" aria-label="Show keyboard shortcuts">?</button>
+      <button type="button" id="btnSettings" class="btn-icon" title="Live feed &amp; proxy settings" aria-label="Open feed settings">⚙</button>
     </div>
   </header>
 
-  <section class="control-deck" aria-label="Race &amp; target controls">
-    <div class="deck-row">
-      <div class="control-group">
-        <label for="editionSelect">Edition</label>
-        <select id="editionSelect"></select>
-      </div>
+  <div id="preRaceBanner" class="prerace-banner" hidden>
+    <div class="prerace-msg">
+      <strong>DS 2026 starts Sat Dec 19, 8:00 AM MST</strong> — 23 entrants ready. Preview telemetry:
+    </div>
+    <div class="prerace-actions">
+      <button type="button" id="btnSim2025" class="btn-accent btn-compact">Mid-Race (2025 @ 14.5h)</button>
+      <button type="button" id="btnSim2021" class="btn-ghost btn-compact">Coury AR (2021 @ 16h)</button>
+      <button type="button" id="btnShow2026PBs" class="btn-ghost btn-compact">2026 PBs</button>
+      <button type="button" id="btnBannerSync" class="btn-ghost btn-compact" title="Fetch latest live snapshot">↻ Sync</button>
+      <button type="button" id="btnDismissPreRace" class="btn-dismiss" title="Dismiss banner" aria-label="Dismiss pre-race banner">✕</button>
+    </div>
+  </div>
 
-      <div class="control-group">
-        <span class="ctrl-label">Race Mode</span>
+  <!-- Anchored Popover 1: Target, Discipline & Story Presets -->
+  <div id="targetPopover" popover="auto" class="anchored-popover target-popover" aria-label="Target, discipline, and presets">
+    <div class="pop-section">
+      <div class="pop-row-between">
+        <span class="ctrl-label">Race Mode <span class="kbd-mini">M</span></span>
         <div class="seg-group" role="group" aria-label="Race discipline mode">
           <button type="button" id="mode24h" class="seg-btn active" data-mode="24h">24-Hour</button>
           <button type="button" id="mode100mi" class="seg-btn" data-mode="100mi">100-Mile</button>
         </div>
       </div>
+    </div>
 
-      <div class="control-group target-group" id="targetControlGroup">
-        <label for="targetInput" id="targetInputLabel">Target Finish (mi)</label>
-        <div class="target-inputs">
-          <input type="text" id="targetInput" value="160.0" inputmode="decimal" aria-label="Target finish value">
-          <input type="range" id="targetSlider" min="100" max="205" step="0.5" value="160" aria-label="Target finish slider">
-          <span id="targetReadout" class="mono-readout">257.5 km · 9:00/mi</span>
-        </div>
-        <div id="targetPresets" class="chip-row compact"></div>
+    <div class="pop-section">
+      <div class="pop-row-between">
+        <label for="targetInput" id="targetInputLabel" class="ctrl-label">Target 24h Distance (mi)</label>
+        <span id="targetReadout" class="mono-readout">257.5 km · 9:00/mi</span>
       </div>
+      <div class="target-edit-row">
+        <input type="text" id="targetInput" value="160.0" inputmode="decimal" aria-label="Target finish value">
+        <div class="step-row">
+          <button type="button" class="btn-step target-step-btn" data-step="-5">−5</button>
+          <button type="button" class="btn-step target-step-btn" data-step="-1">−1</button>
+          <button type="button" class="btn-step target-step-btn" data-step="-0.5">−.5</button>
+          <button type="button" class="btn-step target-step-btn" data-step="0.5">+.5</button>
+          <button type="button" class="btn-step target-step-btn" data-step="1">+1</button>
+          <button type="button" class="btn-step target-step-btn" data-step="5">+5</button>
+        </div>
+      </div>
+      <input type="range" id="targetSlider" min="100" max="205" step="0.01" value="160" aria-label="Target finish slider" class="pop-slider">
+      <div id="targetPresets" class="chip-row compact"></div>
+    </div>
 
-      <div class="control-group scrub-group">
-        <label for="scrubSlider">Race Clock / Replay</label>
-        <div class="scrub-inputs">
-          <input type="range" id="scrubSlider" min="0.5" max="24.0" step="0.25" value="24.0" aria-label="Replay hour scrubber">
-          <span id="scrubReadout" class="mono-readout">LIVE / 24.0h</span>
-          <button type="button" id="btnPlayReplay" class="btn-small" title="Animate race progression">▶ Play</button>
-          <button type="button" id="btnSnapLive" class="btn-small" title="Jump to full / live data">LIVE</button>
+    <div class="pop-section">
+      <div class="pop-row-between">
+        <span class="ctrl-label">Y-Axis Mode <span class="kbd-mini">Y</span></span>
+        <div class="seg-mini" role="group" aria-label="Y-axis mode mirror">
+          <button type="button" class="ymode-mirror-btn active" data-ymode="target">Vs Target (±)</button>
+          <button type="button" class="ymode-mirror-btn" data-ymode="absolute">Absolute</button>
+          <button type="button" class="ymode-mirror-btn" data-ymode="shape">Shape (0)</button>
         </div>
       </div>
     </div>
 
-    <div class="preset-bar">
-      <span class="preset-label">Commentary Presets:</span>
+    <div class="pop-section">
+      <div class="ctrl-label" style="margin-bottom:5px">Commentary Story Presets</div>
       <div id="storyPresets" class="chip-row"></div>
-    </div>
-  </section>
-
-  <div id="preRaceBanner" class="prerace-banner" hidden>
-    <div class="prerace-msg">
-      <strong>Desert Solstice 2026 starts Sat Dec 19, 8:00 AM MST (15:00 UTC)</strong> — 23 entrants registered.
-      Live crossings stream in automatically at gun time via ActionCable WebSocket + 5-minute snapshot sync.
-      Meanwhile, click <em>Plot PB</em> on any 2026 athlete below or preview mid-race telemetry:
-    </div>
-    <div class="prerace-actions">
-      <button type="button" id="btnSim2025" class="btn-accent">Simulate Mid-Race (DS 2025 @ 14.5h)</button>
-      <button type="button" id="btnSim2021" class="btn-ghost">Simulate Coury AR (DS 2021 @ 16.0h)</button>
-      <button type="button" id="btnShow2026PBs" class="btn-ghost">Load 2026 Contenders' PBs</button>
     </div>
   </div>
 
+  <!-- Anchored Popover 2: Edition & Replay Scrubber -->
+  <div id="replayPopover" popover="auto" class="anchored-popover replay-popover" aria-label="Edition and replay controls">
+    <div class="pop-section">
+      <div class="pop-row-between">
+        <label for="editionSelect" class="ctrl-label">Edition</label>
+        <button type="button" id="btnRefreshNow" class="btn-small" title="Fetch latest live snapshot immediately">↻ Sync Live</button>
+      </div>
+      <select id="editionSelect" class="full-select"></select>
+    </div>
+
+    <div class="pop-section">
+      <div class="pop-row-between">
+        <label for="scrubSlider" class="ctrl-label">Race Clock / Replay</label>
+        <span id="scrubReadout" class="mono-readout">LIVE / Full</span>
+      </div>
+      <input type="range" id="scrubSlider" min="0.5" max="24.0" step="0.25" value="24.0" aria-label="Replay hour scrubber" class="pop-slider">
+      <div class="scrub-btn-row">
+        <button type="button" class="btn-step scrub-step-btn" data-scrub-step="-1">−1h</button>
+        <button type="button" class="btn-step scrub-step-btn" data-scrub-step="-0.25">−15m</button>
+        <button type="button" id="btnPlayReplay" class="btn-accent btn-compact" title="Animate race progression">▶ Play</button>
+        <button type="button" class="btn-step scrub-step-btn" data-scrub-step="0.25">+15m</button>
+        <button type="button" class="btn-step scrub-step-btn" data-scrub-step="1">+1h</button>
+        <button type="button" id="btnSnapLive" class="btn-small" title="Jump to full / live data">LIVE</button>
+      </div>
+    </div>
+
+    <div class="pop-section">
+      <div class="ctrl-label" style="margin-bottom:5px">Quick Scenarios</div>
+      <div class="chip-row compact">
+        <button type="button" class="preset-chip" data-sim="2025">DS 2025 @ 14.5h</button>
+        <button type="button" class="preset-chip" data-sim="2021">Coury AR @ 16h</button>
+        <button type="button" class="preset-chip" data-sim="2026pbs">2026 Contenders' PBs</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Right-Click / Quick Menu Context Popover -->
+  <div id="chartContextMenu" popover="auto" class="context-popover" aria-label="Quick chart controls">
+    <div class="ctx-head">
+      <span>Quick Controls</span>
+      <span class="ctx-hint">Right-click or ⋯</span>
+    </div>
+
+    <div class="pop-section">
+      <div class="ctrl-label">Target Adjust <span class="kbd-mini">[ ]</span></div>
+      <div class="ctx-target-row">
+        <input type="text" id="ctxTargetInput" inputmode="decimal" aria-label="Quick target input">
+        <button type="button" class="btn-step target-step-btn" data-step="-5">−5</button>
+        <button type="button" class="btn-step target-step-btn" data-step="-1">−1</button>
+        <button type="button" class="btn-step target-step-btn" data-step="1">+1</button>
+        <button type="button" class="btn-step target-step-btn" data-step="5">+5</button>
+      </div>
+      <div id="ctxTargetChips" class="chip-row compact" style="margin-top:6px"></div>
+    </div>
+
+    <div class="pop-section">
+      <div class="ctrl-label">View <span class="kbd-mini">1–4</span></div>
+      <div class="ctx-grid-4">
+        <button type="button" class="ctx-btn" data-ctx-viz="foresight">1 Pacing</button>
+        <button type="button" class="ctx-btn" data-ctx-viz="cushion">2 Cushion</button>
+        <button type="button" class="ctx-btn" data-ctx-viz="pace">3 Pace</button>
+        <button type="button" class="ctx-btn" data-ctx-viz="milestones">4 Splits</button>
+      </div>
+    </div>
+
+    <div class="pop-section">
+      <div class="ctx-two-col">
+        <div>
+          <div class="ctrl-label">Discipline <span class="kbd-mini">M</span></div>
+          <div class="ctx-grid-2">
+            <button type="button" class="ctx-btn" data-ctx-mode="24h">24h</button>
+            <button type="button" class="ctx-btn" data-ctx-mode="100mi">100mi</button>
+          </div>
+        </div>
+        <div>
+          <div class="ctrl-label">Y-Axis <span class="kbd-mini">Y</span></div>
+          <div class="ctx-grid-3">
+            <button type="button" class="ctx-btn" data-ctx-ymode="target">Target</button>
+            <button type="button" class="ctx-btn" data-ctx-ymode="absolute">Abs</button>
+            <button type="button" class="ctx-btn" data-ctx-ymode="shape">Shape</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="pop-section">
+      <div class="ctrl-label">Stream Display</div>
+      <div class="ctx-grid-3">
+        <button type="button" class="ctx-btn" data-ctx-action="labels">Labels <span class="kbd-mini">L</span></button>
+        <button type="button" class="ctx-btn" data-ctx-action="hud">HUD <span class="kbd-mini">K</span></button>
+        <button type="button" class="ctx-btn" data-ctx-action="corridor">Corridor <span class="kbd-mini">E</span></button>
+      </div>
+    </div>
+
+    <div class="pop-section">
+      <div class="ctx-grid-2">
+        <button type="button" class="ctx-btn" data-ctx-action="athletes">🏃 Athletes <span class="kbd-mini">A</span></button>
+        <button type="button" class="ctx-btn" data-ctx-action="benchmarks">🏆 Benchmarks <span class="kbd-mini">B</span></button>
+        <button type="button" class="ctx-btn" data-ctx-action="cmd">⚡ Search <span class="kbd-mini">/</span></button>
+        <button type="button" class="ctx-btn" data-ctx-action="replay">⏱ Replay <span class="kbd-mini">R</span></button>
+        <button type="button" class="ctx-btn" data-ctx-action="resetzoom">↺ Reset Zoom <span class="kbd-mini">0</span></button>
+        <button type="button" class="ctx-btn" data-ctx-action="cinema">🎥 Cinema <span class="kbd-mini">C</span></button>
+        <button type="button" class="ctx-btn" data-ctx-action="dock">📌 Dock Left <span class="kbd-mini">D</span></button>
+        <button type="button" class="ctx-btn" data-ctx-action="fullscreen">⛶ Fullscreen <span class="kbd-mini">F</span></button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Slide-Over Left Picker Drawer -->
+  <dialog id="pickerDrawer" class="picker-drawer" aria-label="Athletes and Historical Benchmarks">
+    <div id="pickerContent" class="picker-content">
+      <div class="drawer-head">
+        <div class="seg-mini" role="group" aria-label="Picker section">
+          <button type="button" class="picker-tab-btn active" data-picker-tab="all">All</button>
+          <button type="button" class="picker-tab-btn" data-picker-tab="ds">DS Field</button>
+          <button type="button" class="picker-tab-btn" data-picker-tab="bench">Benchmarks</button>
+        </div>
+        <div class="drawer-head-actions">
+          <button type="button" id="btnDockSidebar" class="btn-small" title="Pin sidebar left (D)">📌 Dock</button>
+          <button type="button" id="btnCloseDrawer" class="btn-small" aria-label="Close selector drawer">✕</button>
+        </div>
+      </div>
+
+      <div class="picker-scroll-body">
+        <section class="picker-panel" id="dsPickerSection">
+          <div class="panel-head">
+            <h2>Desert Solstice Field <span id="dsCountBadge" class="count-badge">0</span></h2>
+            <div class="mini-actions">
+              <button type="button" id="btnTop5DS" class="btn-text">Top 5</button>
+              <button type="button" id="btnClearDS" class="btn-text">Clear</button>
+            </div>
+          </div>
+          <div class="filter-row">
+            <input type="search" id="dsSearch" placeholder="Filter DS athletes, bib, country…" aria-label="Filter Desert Solstice field">
+            <div class="seg-mini" role="group" aria-label="DS Sex filter">
+              <button type="button" class="ds-sex-btn active" data-sex="all">All</button>
+              <button type="button" class="ds-sex-btn" data-sex="M">M</button>
+              <button type="button" class="ds-sex-btn" data-sex="F">F</button>
+            </div>
+          </div>
+          <div id="dsList" class="picker-list"></div>
+        </section>
+
+        <section class="picker-panel" id="benchPickerSection">
+          <div class="panel-head">
+            <h2>Historical Benchmarks <span id="benchCountBadge" class="count-badge">0</span></h2>
+            <div class="mini-actions">
+              <button type="button" id="btnClearBench" class="btn-text">Clear</button>
+            </div>
+          </div>
+          <div class="filter-row">
+            <input type="search" id="benchSearch" placeholder="Search Sorokin, Herron, Coury, IRL…" aria-label="Search historical benchmarks">
+            <div class="seg-mini" role="group" aria-label="Benchmark Sex filter">
+              <button type="button" class="bench-sex-btn active" data-sex="all">All</button>
+              <button type="button" class="bench-sex-btn" data-sex="M">M</button>
+              <button type="button" class="bench-sex-btn" data-sex="F">F</button>
+            </div>
+          </div>
+          <div id="benchCategoryChips" class="chip-row compact">
+            <button type="button" class="cat-chip active" data-cat="all">All</button>
+            <button type="button" class="cat-chip" data-cat="world_record">World Rec</button>
+            <button type="button" class="cat-chip" data-cat="national_record">Nat'l Rec</button>
+            <button type="button" class="cat-chip" data-cat="desert_solstice">Desert Solstice</button>
+            <button type="button" class="cat-chip" data-cat="negative_split">Neg / Even</button>
+            <button type="button" class="cat-chip" data-cat="ds2026_entrant_pb">2026 PBs</button>
+          </div>
+          <div id="benchList" class="picker-list"></div>
+        </section>
+      </div>
+    </div>
+  </dialog>
+
+  <button type="button" id="edgeDrawerTab" class="edge-drawer-tab" title="Open Athletes &amp; Benchmarks (A)">☰ Field &amp; Refs</button>
+
   <div class="workspace" id="workspace">
-    <aside class="sidebar" id="sidebar" aria-label="Athlete and benchmark selectors">
-      <section class="picker-panel">
-        <div class="panel-head">
-          <h2>Desert Solstice Field <span id="dsCountBadge" class="count-badge">0</span></h2>
-          <div class="mini-actions">
-            <button type="button" id="btnTop5DS" class="btn-text">Top 5</button>
-            <button type="button" id="btnClearDS" class="btn-text">Clear</button>
-          </div>
-        </div>
-        <div class="filter-row">
-          <input type="search" id="dsSearch" placeholder="Filter DS athletes, bib, country…" aria-label="Filter Desert Solstice field">
-          <div class="seg-mini" role="group" aria-label="DS Sex filter">
-            <button type="button" class="ds-sex-btn active" data-sex="all">All</button>
-            <button type="button" class="ds-sex-btn" data-sex="M">M</button>
-            <button type="button" class="ds-sex-btn" data-sex="F">F</button>
-          </div>
-        </div>
-        <div id="dsList" class="picker-list"></div>
-      </section>
+    <aside class="sidebar" id="dockedSidebar" aria-label="Pinned athlete and benchmark selectors" hidden></aside>
 
-      <section class="picker-panel">
-        <div class="panel-head">
-          <h2>Historical Benchmarks <span id="benchCountBadge" class="count-badge">0</span></h2>
-          <div class="mini-actions">
-            <button type="button" id="btnClearBench" class="btn-text">Clear</button>
-          </div>
-        </div>
-        <div class="filter-row">
-          <input type="search" id="benchSearch" placeholder="Search Sorokin, Herron, Coury, IRL…" aria-label="Search historical benchmarks">
-          <div class="seg-mini" role="group" aria-label="Benchmark Sex filter">
-            <button type="button" class="bench-sex-btn active" data-sex="all">All</button>
-            <button type="button" class="bench-sex-btn" data-sex="M">M</button>
-            <button type="button" class="bench-sex-btn" data-sex="F">F</button>
-          </div>
-        </div>
-        <div id="benchCategoryChips" class="chip-row compact">
-          <button type="button" class="cat-chip active" data-cat="all">All</button>
-          <button type="button" class="cat-chip" data-cat="world_record">World Rec</button>
-          <button type="button" class="cat-chip" data-cat="national_record">Nat'l Rec</button>
-          <button type="button" class="cat-chip" data-cat="desert_solstice">Desert Solstice</button>
-          <button type="button" class="cat-chip" data-cat="negative_split">Neg / Even</button>
-          <button type="button" class="cat-chip" data-cat="ds2026_entrant_pb">2026 PBs</button>
-        </div>
-        <div id="benchList" class="picker-list"></div>
-      </section>
-    </aside>
-
-    <main class="stage">
-      <div id="activeChipsBar" class="active-chips-bar"></div>
-      <div id="kpiStrip" class="kpi-strip"></div>
+    <main class="stage" id="stage">
+      <div id="kpiStrip" class="kpi-strip hud-compact"></div>
+      <div id="activeChipsBar" class="active-chips-bar" hidden></div>
 
       <div class="tabs-shell">
-        <div class="viz-tablist" role="tablist" focusgroup="tablist nomemory" aria-label="Commentary visualizations">
-          <button type="button" role="tab" id="tab-foresight" aria-selected="true" focusgroupstart data-viz="foresight">1 · Pacing vs Target (Ahead / Behind)</button>
-          <button type="button" role="tab" id="tab-cushion" aria-selected="false" data-viz="cushion">2 · Banked Cushion &amp; Required Pace</button>
-          <button type="button" role="tab" id="tab-pace" aria-selected="false" data-viz="pace">3 · Rolling Pace &amp; Pit Stops</button>
-          <button type="button" role="tab" id="tab-milestones" aria-selected="false" data-viz="milestones">4 · Milestone Splits</button>
-        </div>
-
         <div id="panel-foresight" role="tabpanel" aria-labelledby="tab-foresight" tabindex="0">
           <div class="card">
             <div class="card-head">
-              <div>
-                <h3 id="foresightTitle">Pacing vs Target — Ahead / Behind Target Pace</h3>
+              <div class="card-title-block">
+                <div class="title-inline">
+                  <h3 id="foresightTitle">Pacing vs Target</h3>
+                  <button type="button" id="chartTargetBadge" class="chart-target-badge" title="Click to adjust Target (T)">Target: 173.02 mi</button>
+                </div>
                 <p id="foresightNote" class="note">
-                  Miles (24h) or minutes (100mi) ahead (+) or behind (−) an even-paced runner on Target schedule from the gun. Starts at 0; positive splits arch up then bend down, negative splits dip below 0 early then climb.
+                  Ahead (+) or behind (−) even Target schedule from 0. Positive splits arch up then bend down; negative splits dip below 0 then climb.
                 </p>
               </div>
               <div class="chart-tools">
                 <div class="seg-mini" role="group" aria-label="Y-axis mode">
                   <button type="button" id="yModeTarget" class="ymode-btn active" data-ymode="target">Vs Target (±)</button>
                   <button type="button" id="yModeAbs" class="ymode-btn" data-ymode="absolute">Absolute</button>
-                  <button type="button" id="yModeShape" class="ymode-btn" data-ymode="shape">Shape (Own = 0)</button>
+                  <button type="button" id="yModeShape" class="ymode-btn" data-ymode="shape">Shape (0)</button>
                 </div>
-                <label class="inline-check">
+                <button type="button" id="btnLineLabels" class="btn-small toggle-active" title="Toggle direct end-of-line callout labels (L)" aria-pressed="true">Labels</button>
+                <label class="inline-check" title="Toggle negative/even cohort pacing corridor (E)">
                   <input type="checkbox" id="chkCohortEnvelope">
-                  <span>Neg/Even Corridor</span>
+                  <span>Corridor</span>
                 </label>
-                <button type="button" id="btnWideForesight" class="btn-small">↔ Wide mode</button>
+                <button type="button" id="btnHudMode" class="btn-small" title="Cycle telemetry cards: Compact / Full / Off (K)">HUD: Compact</button>
+                <button type="button" id="btnWideForesight" class="btn-small" title="Toggle wide scrollable chart">↔ Wide</button>
+                <button type="button" id="btnQuickMenu" class="btn-small btn-more quick-menu-trigger" aria-label="Open quick chart controls" aria-expanded="false" title="Quick Controls (or right-click chart)">⋯</button>
               </div>
             </div>
             <div id="foresightWrap" class="chart-wrap">
@@ -177,25 +334,30 @@
         <div id="panel-cushion" role="tabpanel" aria-labelledby="tab-cushion" hidden="until-found">
           <div class="card">
             <div class="card-head">
-              <div>
+              <div class="card-title-block">
                 <h3>Banked Cushion &amp; Required Closing Pace</h3>
                 <p class="note">
-                  Top: physical distance (24h) or minutes (100mi) banked vs an even-split target schedule. Bottom: exact pace per mile needed from that point forward ("Green Line") to hit Target.
+                  Top: banked distance (24h) or minutes (100mi) vs even Target schedule. Bottom: required closing pace per mile ("Green Line").
                 </p>
               </div>
+              <div class="chart-tools">
+                <button type="button" class="btn-small btn-more quick-menu-trigger" aria-label="Open quick chart controls" aria-expanded="false" title="Quick Controls (or right-click chart)">⋯</button>
+              </div>
             </div>
-            <div id="chartCushion" class="chart medium"></div>
-            <div id="chartRequired" class="chart medium" style="margin-top:12px"></div>
+            <div class="dual-chart-stack">
+              <div id="chartCushion" class="chart medium"></div>
+              <div id="chartRequired" class="chart medium"></div>
+            </div>
           </div>
         </div>
 
         <div id="panel-pace" role="tabpanel" aria-labelledby="tab-pace" hidden="until-found">
           <div class="card">
             <div class="card-head">
-              <div>
+              <div class="card-title-block">
                 <h3>Rolling Pace &amp; Pit-Stop Detector</h3>
                 <p id="paceNote" class="note">
-                  Pace over time or distance (up = faster). Stops (&ge;20s over local lap median) are flagged with red diamonds on high-resolution lap feeds.
+                  Up = faster. Stops (&ge;20s over local lap median) flagged with red diamonds on lap feeds.
                 </p>
               </div>
               <div class="chart-tools">
@@ -213,6 +375,7 @@
                     <option value="hours">Elapsed Hours</option>
                   </select>
                 </label>
+                <button type="button" class="btn-small btn-more quick-menu-trigger" aria-label="Open quick chart controls" aria-expanded="false" title="Quick Controls (or right-click chart)">⋯</button>
               </div>
             </div>
             <div id="stopSummaryBar" class="stop-summary"></div>
@@ -223,11 +386,14 @@
         <div id="panel-milestones" role="tabpanel" aria-labelledby="tab-milestones" hidden="until-found">
           <div class="card">
             <div class="card-head">
-              <div>
+              <div class="card-title-block">
                 <h3>Head-to-Head Milestone Splits &amp; First/Second Half Split %</h3>
                 <p class="note">
-                  Interpolated splits across 50 km, 50 mi, 6h, 100 km, 12h, 100 mi, 18h, 200 km, and 24h. Negative split % (&lt; 0%) = faster second half.
+                  50 km, 50 mi, 6h, 100 km, 12h, 100 mi, 18h, 200 km, and 24h. Negative split % (&lt; 0%) = faster second half.
                 </p>
+              </div>
+              <div class="chart-tools">
+                <button type="button" class="btn-small btn-more quick-menu-trigger" aria-label="Open quick chart controls" aria-expanded="false" title="Quick Controls (or right-click chart)">⋯</button>
               </div>
             </div>
             <div id="milestoneTableMount"></div>
@@ -237,6 +403,57 @@
     </main>
   </div>
 
+  <!-- Command Palette Dialog -->
+  <dialog id="cmdDialog" class="modal-dialog cmd-dialog" aria-label="Quick command and athlete search">
+    <div class="cmd-body">
+      <div class="cmd-input-wrap">
+        <span aria-hidden="true">⌘</span>
+        <input type="search" id="cmdInput" placeholder="Type target (150, 11:45:00), runner, preset, or command…" autocomplete="off">
+        <button type="button" id="btnCloseCmd" class="btn-small" aria-label="Close command palette">Esc</button>
+      </div>
+      <div id="cmdResults" class="cmd-results" role="listbox" aria-label="Command results"></div>
+    </div>
+  </dialog>
+
+  <!-- Shortcuts Help Dialog -->
+  <dialog id="shortcutsDialog" class="modal-dialog shortcuts-dialog" aria-labelledby="shortcutsTitle">
+    <form method="dialog" class="dialog-body">
+      <div class="dialog-head">
+        <h3 id="shortcutsTitle">Operator Shortcuts &amp; Touchpad Gestures</h3>
+        <button type="submit" class="btn-ghost" aria-label="Close shortcuts">✕</button>
+      </div>
+      <div class="shortcuts-grid">
+        <div class="sc-group">
+          <div class="ctrl-label">Navigation &amp; Panels</div>
+          <div class="sc-row"><kbd>1</kbd>–<kbd>4</kbd><span>Switch chart tabs</span></div>
+          <div class="sc-row"><kbd>A</kbd> / <kbd>B</kbd><span>Athletes / Benchmarks drawer</span></div>
+          <div class="sc-row"><kbd>D</kbd><span>Dock / undock sidebar left</span></div>
+          <div class="sc-row"><kbd>/</kbd> or <kbd>Ctrl+K</kbd><span>Command &amp; runner search</span></div>
+          <div class="sc-row"><kbd>T</kbd><span>Target &amp; presets popover</span></div>
+          <div class="sc-row"><kbd>R</kbd><span>Edition &amp; replay popover</span></div>
+        </div>
+        <div class="sc-group">
+          <div class="ctrl-label">On-Air Stream Controls</div>
+          <div class="sc-row"><kbd>[</kbd> / <kbd>]</kbd><span>Target −1 / +1 (Shift = ±5)</span></div>
+          <div class="sc-row"><kbd>M</kbd><span>Toggle 24-Hour / 100-Mile</span></div>
+          <div class="sc-row"><kbd>Y</kbd><span>Cycle Vs Target / Abs / Shape</span></div>
+          <div class="sc-row"><kbd>L</kbd><span>Toggle direct line labels</span></div>
+          <div class="sc-row"><kbd>K</kbd><span>Cycle HUD: Compact / Full / Off</span></div>
+          <div class="sc-row"><kbd>E</kbd><span>Toggle Neg/Even Corridor</span></div>
+          <div class="sc-row"><kbd>C</kbd> / <kbd>F</kbd><span>Cinema bar / OS Fullscreen</span></div>
+          <div class="sc-row"><kbd>0</kbd><span>Reset chart zoom</span></div>
+        </div>
+      </div>
+      <p class="note">
+        <strong>Touchpad:</strong> Two-finger right-click anywhere on the chart (or click <strong>⋯</strong>) to open Quick Controls with ±1/±5 steppers and view switches. Move cursor to the very top edge in Cinema/Fullscreen mode to peek the bar.
+      </p>
+      <div class="dialog-actions">
+        <button type="submit" class="btn-accent">Done</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Native Settings Modal -->
   <dialog id="settingsDialog" class="modal-dialog" aria-labelledby="settingsTitle">
     <form method="dialog" class="dialog-body">
       <div class="dialog-head">
@@ -260,9 +477,11 @@
     </form>
   </dialog>
 
-  <script src="js/data-engine.js?v=4"></script>
-  <script src="js/live-client.js?v=4"></script>
-  <script src="js/charts.js?v=4"></script>
-  <script src="js/app.js?v=4"></script>
+  <div id="broadcastToast" class="broadcast-toast" role="status" aria-live="polite" hidden></div>
+
+  <script src="js/data-engine.js?v=5"></script>
+  <script src="js/live-client.js?v=5"></script>
+  <script src="js/charts.js?v=5"></script>
+  <script src="js/app.js?v=5"></script>
 </body>
 </html>
