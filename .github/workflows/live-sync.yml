@@ -13,49 +13,195 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  sync:
+  shift_1:
     runs-on: ubuntu-latest
+    timeout-minutes: 330
     steps:
       - name: Checkout main scripts
         uses: actions/checkout@v4
         with:
           ref: main
           path: repo-main
-
       - name: Checkout or create live-data branch
         uses: actions/checkout@v4
         with:
           ref: live-data
           path: repo-live
         continue-on-error: true
-
       - name: Setup Python
         uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - name: Run 5h continuous live sync shift
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: bash repo-main/scripts/run_live_sync_shift.sh 18000 45
 
-      - name: Fetch Aravaipa live snapshot
+  shift_2:
+    needs: shift_1
+    if: ${{ always() && needs.shift_1.result != 'cancelled' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 330
+    steps:
+      - name: Check race window
+        id: window
         run: |
-          mkdir -p repo-live/live
-          python3 repo-main/scripts/fetch_aravaipa_live.py \
-            --slug desert_solstice-2026 \
-            --out repo-live/live/desert_solstice-2026.json \
-            --only-if-changed \
-            --verify
-
-      - name: Commit and push updated snapshot to live-data
-        working-directory: repo-live
-        run: |
-          if [ ! -d .git ]; then
-            git init -b live-data
-            git remote add origin "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git"
-          fi
-          git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add live/desert_solstice-2026.json
-          if git diff --cached --quiet; then
-            echo "No lap changes detected; skipping commit."
+          NOW=$(date -u +%s)
+          END=$(date -u -d '2026-12-20T16:30:00Z' +%s)
+          START=$(date -u -d '2026-12-19T14:45:00Z' +%s)
+          if [ "$NOW" -ge "$START" ] && [ "$NOW" -le "$END" ]; then
+            echo "active=true" >> "$GITHUB_OUTPUT"
           else
-            git commit -m "Sync desert_solstice-2026 live laps ($(date -u +%Y-%m-%dT%H:%M:%SZ))"
-            git push origin HEAD:live-data
+            echo "active=false" >> "$GITHUB_OUTPUT"
           fi
+      - name: Checkout main scripts
+        if: steps.window.outputs.active == 'true'
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          path: repo-main
+      - name: Checkout or create live-data branch
+        if: steps.window.outputs.active == 'true'
+        uses: actions/checkout@v4
+        with:
+          ref: live-data
+          path: repo-live
+        continue-on-error: true
+      - name: Setup Python
+        if: steps.window.outputs.active == 'true'
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Run 5h continuous live sync shift
+        if: steps.window.outputs.active == 'true'
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: bash repo-main/scripts/run_live_sync_shift.sh 18000 45
+
+  shift_3:
+    needs: shift_2
+    if: ${{ always() && needs.shift_2.result != 'cancelled' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 330
+    steps:
+      - name: Check race window
+        id: window
+        run: |
+          NOW=$(date -u +%s)
+          END=$(date -u -d '2026-12-20T16:30:00Z' +%s)
+          START=$(date -u -d '2026-12-19T14:45:00Z' +%s)
+          if [ "$NOW" -ge "$START" ] && [ "$NOW" -le "$END" ]; then
+            echo "active=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "active=false" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Checkout main scripts
+        if: steps.window.outputs.active == 'true'
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          path: repo-main
+      - name: Checkout or create live-data branch
+        if: steps.window.outputs.active == 'true'
+        uses: actions/checkout@v4
+        with:
+          ref: live-data
+          path: repo-live
+        continue-on-error: true
+      - name: Setup Python
+        if: steps.window.outputs.active == 'true'
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Run 5h continuous live sync shift
+        if: steps.window.outputs.active == 'true'
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: bash repo-main/scripts/run_live_sync_shift.sh 18000 45
+
+  shift_4:
+    needs: shift_3
+    if: ${{ always() && needs.shift_3.result != 'cancelled' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 330
+    steps:
+      - name: Check race window
+        id: window
+        run: |
+          NOW=$(date -u +%s)
+          END=$(date -u -d '2026-12-20T16:30:00Z' +%s)
+          START=$(date -u -d '2026-12-19T14:45:00Z' +%s)
+          if [ "$NOW" -ge "$START" ] && [ "$NOW" -le "$END" ]; then
+            echo "active=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "active=false" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Checkout main scripts
+        if: steps.window.outputs.active == 'true'
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          path: repo-main
+      - name: Checkout or create live-data branch
+        if: steps.window.outputs.active == 'true'
+        uses: actions/checkout@v4
+        with:
+          ref: live-data
+          path: repo-live
+        continue-on-error: true
+      - name: Setup Python
+        if: steps.window.outputs.active == 'true'
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Run 5h continuous live sync shift
+        if: steps.window.outputs.active == 'true'
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: bash repo-main/scripts/run_live_sync_shift.sh 18000 45
+
+  shift_5:
+    needs: shift_4
+    if: ${{ always() && needs.shift_4.result != 'cancelled' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 330
+    steps:
+      - name: Check race window
+        id: window
+        run: |
+          NOW=$(date -u +%s)
+          END=$(date -u -d '2026-12-20T16:30:00Z' +%s)
+          START=$(date -u -d '2026-12-19T14:45:00Z' +%s)
+          if [ "$NOW" -ge "$START" ] && [ "$NOW" -le "$END" ]; then
+            echo "active=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "active=false" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Checkout main scripts
+        if: steps.window.outputs.active == 'true'
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          path: repo-main
+      - name: Checkout or create live-data branch
+        if: steps.window.outputs.active == 'true'
+        uses: actions/checkout@v4
+        with:
+          ref: live-data
+          path: repo-live
+        continue-on-error: true
+      - name: Setup Python
+        if: steps.window.outputs.active == 'true'
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Run 5h continuous live sync shift
+        if: steps.window.outputs.active == 'true'
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: bash repo-main/scripts/run_live_sync_shift.sh 18000 45

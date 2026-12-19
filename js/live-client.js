@@ -29,6 +29,9 @@
       this.reconnectDelayMs = 3000;
       this.active = false;
       this._didInitialSnapshotEmit = false;
+      this._pollCount = 0;
+      this._lastGapRefreshMs = 0;
+      this._gapRefreshTimer = null;
       this.corsProxy = this._loadCorsProxy();
     }
 
@@ -57,15 +60,18 @@
       this.snapshot = structuredClone(initialSnapshot);
       this.active = true;
       this._didInitialSnapshotEmit = false;
+      this._pollCount = 0;
       this._emitStatus();
 
-      // Fetch latest snapshot immediately, then poll every 45s
-      this.refreshSnapshot(false);
+      // Hit zero-cache GitHub Contents API on initial load (with raw CDN fallback),
+      // then poll every 60s (using zero-cache API every 3rd poll to stay well under rate limits).
+      this.refreshSnapshot(true);
       this.pollTimer = setInterval(() => {
         if (this.active && document.visibilityState !== 'hidden') {
-          this.refreshSnapshot(false);
+          const preferApi = (this._pollCount++ % 3) === 2;
+          this.refreshSnapshot(preferApi);
         }
-      }, 45000);
+      }, 60000);
 
       // Connect ActionCable WebSocket
       this._connectWs();
@@ -76,6 +82,10 @@
       if (this.pollTimer) {
         clearInterval(this.pollTimer);
         this.pollTimer = null;
+      }
+      if (this._gapRefreshTimer) {
+        clearTimeout(this._gapRefreshTimer);
+        this._gapRefreshTimer = null;
       }
       if (this.reconnectTimer) {
         clearTimeout(this.reconnectTimer);
@@ -445,11 +455,15 @@
           const lapNum = Number(c.loopId) + 1;
 
           if (!Array.isArray(runner.laps)) runner.laps = [];
+          const prevMaxLap = runner.laps.length ? Number(runner.laps[runner.laps.length - 1][0]) : 0;
           const idx = runner.laps.findIndex((pair) => Number(pair[0]) === lapNum);
           if (idx === -1) {
             runner.laps.push([lapNum, elapsedS]);
             runner.laps.sort((a, b) => a[0] - b[0]);
             dirty = true;
+            if (lapNum - prevMaxLap > 1) {
+              this._scheduleGapBackfill();
+            }
           } else if (elapsedS < runner.laps[idx][1]) {
             runner.laps[idx][1] = elapsedS;
             dirty = true;
@@ -483,6 +497,16 @@
         this._emitStatus();
         this.onUpdate(this.snapshot, { source: 'websocket' });
       }
+    }
+
+    _scheduleGapBackfill() {
+      if (!this.active || this._gapRefreshTimer) return;
+      if (Date.now() - this._lastGapRefreshMs <= 30000) return;
+      this._lastGapRefreshMs = Date.now();
+      this._gapRefreshTimer = setTimeout(() => {
+        this._gapRefreshTimer = null;
+        if (this.active) this.refreshSnapshot(true);
+      }, 1500);
     }
 
     importManualJson(data) {
