@@ -6,7 +6,7 @@
   <meta name="color-scheme" content="dark">
   <title>Desert Solstice Live — Broadcast Pacing Console</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Ccircle cx='32' cy='32' r='28' fill='%230b0f15' stroke='%232ec4b6' stroke-width='6'/%3E%3Cpath d='M16 42 L28 36 L38 24 L48 16' fill='none' stroke='%23fde047' stroke-width='5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
-  <link rel="stylesheet" href="css/style.css?v=10">
+  <link rel="stylesheet" href="css/style.css?v=11">
   <script src="lib/plotly.min.js"></script>
 </head>
 <body>
@@ -37,8 +37,12 @@
         <span class="lbl-desktop">Athletes &amp; Refs</span><span class="lbl-mobile">Runners</span>
         <span id="activeCountPill" class="pill-count">4</span>
       </button>
+      <div class="seg-mini top-mode-seg" role="group" aria-label="Race discipline">
+        <button type="button" id="topMode24h" class="top-mode-btn active" data-mode="24h" title="24-Hour mode (M)">24h</button>
+        <button type="button" id="topMode100mi" class="top-mode-btn" data-mode="100mi" title="100-Mile mode (M)">100m</button>
+      </div>
       <button type="button" id="btnTargetTrigger" class="btn-studio btn-target-pill" aria-expanded="false" aria-controls="targetPopover" title="Target, discipline &amp; story presets (T)">
-        <span id="topTargetSummary">24h · 173.02 mi</span>
+        <span id="topTargetSummary">173.02 mi</span>
         <span class="caret" aria-hidden="true">▾</span>
       </button>
       <button type="button" id="btnReplayTrigger" class="btn-studio desktop-only-btn" aria-expanded="false" aria-controls="replayPopover" title="Edition, race clock &amp; replay scrubber (R)">
@@ -492,9 +496,9 @@
 
   <div id="broadcastToast" class="broadcast-toast" role="status" aria-live="polite" hidden></div>
 
-  <script src="js/data-engine.js?v=10"></script>
-  <script src="js/live-client.js?v=10"></script>
-  <script src="js/charts.js?v=10"></script>
-  <script src="js/app.js?v=10"></script>
+  <script src="js/data-engine.js?v=11"></script>
+  <script src="js/live-client.js?v=11"></script>
+  <script src="js/charts.js?v=11"></script>
+  <script src="js/app.js?v=11"></script>
 </body>
 </html>

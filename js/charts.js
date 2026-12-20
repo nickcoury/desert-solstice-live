@@ -375,15 +375,17 @@
     // Selected historical benchmark lines (dashed reference curves)
     const allAbsHours = [];
     selectedBenchmarks.forEach((b, idx) => {
-      if (mode === '24h' && !b.has_24h) return;
-      if (mode === '100mi' && !b.has_100mi) return;
       const pts = DSDataEngine.normalizePoints(b, 400);
+      if (!pts.length) return;
+      const t100Val = b.t_100mi_s || DSDataEngine.interpolateTimeAtDist(pts, DSDataEngine.TARGET_100MI_M);
+      if (mode === '100mi' && !b.has_100mi && !t100Val) return;
+      const canUseOwn = mode === '24h' ? !!(b.has_24h && b.final_24h_mi) : !!t100Val;
       const fullSer = DSDataEngine.computeForesightSeries(pts, {
         mode,
         yMode,
-        useOwnAnchor: isShape,
+        useOwnAnchor: isShape && canUseOwn,
         final24hMi: b.final_24h_mi,
-        t100miS: b.t_100mi_s,
+        t100miS: t100Val,
         anchorMi: targetMi,
         anchorH: targetHours,
       });
@@ -394,11 +396,13 @@
       }
       const color = REF_COLORS[idx % REF_COLORS.length];
       const splitTag = mode === '24h'
-        ? (b.split_24h_pct != null ? ` · ${b.split_24h_pct > 0 ? '+' : ''}${b.split_24h_pct}%` : '')
+        ? (b.has_24h && b.split_24h_pct != null ? ` · ${b.split_24h_pct > 0 ? '+' : ''}${b.split_24h_pct}%` : '')
         : (b.split_100mi_pct != null ? ` · ${b.split_100mi_pct > 0 ? '+' : ''}${b.split_100mi_pct}%` : '');
       const markTag = mode === '24h'
-        ? `${b.final_24h_mi} mi`
-        : DSDataEngine.fmtHMS(b.t_100mi_s);
+        ? (b.has_24h && b.final_24h_mi != null
+            ? `${b.final_24h_mi} mi`
+            : (t100Val ? `100mi · ${DSDataEngine.fmtHMS(t100Val)}` : `${pts[pts.length - 1].d_mi.toFixed(1)} mi`))
+        : DSDataEngine.fmtHMS(t100Val);
       const baseName = b.short_label || `${b.name} '${String(b.year).slice(-2)}`;
       const label = `${baseName} (${markTag}${splitTag})`;
 
@@ -787,20 +791,21 @@
         const runner = isBench ? item : item.runner;
         const points = isBench ? DSDataEngine.normalizePoints(item, 400) : item.points;
         if (!points.length) return;
-        if (isBench && mode === '24h' && !item.has_24h) return;
-        if (isBench && mode === '100mi' && !item.has_100mi) return;
 
         const ownFinalMi = isBench
           ? item.final_24h_mi
           : (runner.final_m ? runner.final_m / DSDataEngine.MILE_M : points[points.length - 1].d_mi);
         const own100S = isBench
-          ? item.t_100mi_s
+          ? (item.t_100mi_s || DSDataEngine.interpolateTimeAtDist(points, DSDataEngine.TARGET_100MI_M))
           : (runner.t_100mi_s || DSDataEngine.interpolateTimeAtDist(points, DSDataEngine.TARGET_100MI_M));
+        if (isBench && mode === '100mi' && !item.has_100mi && !own100S) return;
 
-        const isCompleted = isBench || (
-          (mode === '24h' && points[points.length - 1].t >= 22.5 * 3600) ||
-          (mode === '100mi' && own100S && points[points.length - 1].d_mi >= 99.9)
-        );
+        const isCompleted = isBench
+          ? (mode === '24h' ? !!(item.has_24h && item.final_24h_mi) : !!own100S)
+          : (
+              (mode === '24h' && points[points.length - 1].t >= 22.5 * 3600) ||
+              (mode === '100mi' && own100S && points[points.length - 1].d_mi >= 99.9)
+            );
         const useOwn = isShape && isCompleted;
 
         const anchorMi = !isBench && item.customTargetMi != null ? item.customTargetMi : targetMi;

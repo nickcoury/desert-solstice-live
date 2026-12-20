@@ -443,6 +443,15 @@ button:focus-visible {
   padding: 4px 8px;
   font-size: 11.5px;
 }
+.top-mode-seg {
+  height: 31px;
+  align-items: stretch;
+}
+.top-mode-seg button {
+  padding: 0 8px;
+  font-size: 11.5px;
+  font-weight: 700;
+}
 .seg-btn.active,
 .seg-mini button.active {
   background: var(--accent);
@@ -1576,18 +1585,21 @@ body.sidebar-docked .edge-drawer-tab {
   .topbar {
     height: auto;
     flex-wrap: wrap;
-    padding: 6px 10px 0;
-    gap: 4px 6px;
+    padding: 6px 8px 0;
+    gap: 4px 5px;
   }
   .brand-cluster {
-    gap: 6px;
+    gap: 5px;
   }
   .brand-title {
-    font-size: 14px;
+    font-size: 13px;
   }
   .status-pill {
-    padding: 2px 7px;
+    padding: 4px;
     font-size: 10.5px;
+  }
+  .status-pill #liveBadgeText {
+    display: none;
   }
   .studio-actions {
     gap: 4px;
@@ -1596,8 +1608,19 @@ body.sidebar-docked .edge-drawer-tab {
   .btn-studio,
   .btn-icon {
     height: 29px;
-    padding: 0 8px;
-    font-size: 11.5px;
+    padding: 0 6px;
+    font-size: 11px;
+  }
+  .btn-icon.mobile-only-btn {
+    min-width: 26px;
+    padding: 0 5px;
+  }
+  .top-mode-seg {
+    height: 29px;
+  }
+  .top-mode-seg button {
+    padding: 0 5px;
+    font-size: 10.5px;
   }
   .viz-tablist {
     order: 3;

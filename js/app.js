@@ -128,11 +128,16 @@
     return `${state.editionYear}|${state.mode}|${parts.join(',')}`;
   }
 
+  function isBenchVisibleInMode(b, mode) {
+    if (!b) return false;
+    if (mode === '24h') return !!(b.has_24h || b.has_100mi || (b.pts && b.pts.length));
+    return !!(b.has_100mi || b.t_100mi_s || (b.pts && b.pts.length && b.pts[b.pts.length - 1][1] >= 160750));
+  }
+
   function renderLiveUpdate() {
     updatePreRaceBanner();
     const activeCount = state.selectedDsPids.size + Array.from(state.selectedBenchIds).filter((id) => {
-      const b = state.benchById.get(id);
-      return b && (state.mode === '24h' ? b.has_24h : b.has_100mi);
+      return isBenchVisibleInMode(state.benchById.get(id), state.mode);
     }).length;
     const countPill = document.getElementById('activeCountPill');
     if (countPill) countPill.textContent = String(activeCount);
@@ -410,24 +415,16 @@
     state.customTargets24h.delete(numPid);
     state.customTargets100mi.delete(numPid);
 
-    let switchedMode = false;
     if (items.length) {
-      const hasCur = items.some((it) => (state.mode === '24h' ? it.has_24h : it.has_100mi));
-      if (!hasCur) {
-        const otherMode = state.mode === '24h' ? '100mi' : '24h';
-        const hasOther = items.some((it) => (otherMode === '24h' ? it.has_24h : it.has_100mi));
-        if (hasOther) {
-          state.mode = otherMode;
-          switchedMode = true;
-        }
-      }
       for (const it of items) {
         if (it && it.id) state.selectedBenchIds.add(it.id);
       }
       if (!keepTarget) {
-        if (state.mode === '24h' && rec.best_24h_mi) {
+        const hasFull24 = items.some((it) => it.has_24h);
+        if (hasFull24 && rec.best_24h_mi) {
           state.target24hMi = Number(rec.best_24h_mi);
-        } else if (state.mode === '100mi' && rec.best_100mi_s) {
+        }
+        if (rec.best_100mi_s) {
           state.target100miS = Math.round(Number(rec.best_100mi_s));
         }
       }
@@ -439,17 +436,17 @@
     state.zoomResetSeq++;
     renderAll();
 
-    const visibleCount = items.filter((it) => (state.mode === '24h' ? it.has_24h : it.has_100mi)).length;
+    const visibleCount = items.filter((it) => isBenchVisibleInMode(it, state.mode)).length;
     const runnerName = rec?.name || 'Athlete';
-    const modeNote = switchedMode ? ` · switched to ${state.mode}` : '';
+    const hasFull24 = items.some((it) => it.has_24h);
     const tgtNote = !keepTarget
-      ? (state.mode === '24h' && rec?.best_24h_mi
+      ? (state.mode === '24h' && hasFull24 && rec?.best_24h_mi
           ? ` · PB ${Number(rec.best_24h_mi).toFixed(2)} mi`
           : state.mode === '100mi' && rec?.best_100mi_s
             ? ` · PB ${DSDataEngine.fmtHMS(rec.best_100mi_s)}`
             : '')
       : '';
-    showToast(`${runnerName} · vs ${visibleCount} career best${visibleCount === 1 ? '' : 's'}${modeNote}${tgtNote}`);
+    showToast(`${runnerName} · vs ${visibleCount} career best${visibleCount === 1 ? '' : 's'}${tgtNote}`);
   }
 
   function applyStoryPreset(presetId, shouldRender = true) {
@@ -580,6 +577,8 @@
   function syncControlsUI() {
     document.getElementById('mode24h').classList.toggle('active', state.mode === '24h');
     document.getElementById('mode100mi').classList.toggle('active', state.mode === '100mi');
+    document.getElementById('topMode24h')?.classList.toggle('active', state.mode === '24h');
+    document.getElementById('topMode100mi')?.classList.toggle('active', state.mode === '100mi');
     document.getElementById('yModeTarget').classList.toggle('active', state.yMode === 'target');
     document.getElementById('yModeAbs').classList.toggle('active', state.yMode === 'absolute');
     document.getElementById('yModeShape').classList.toggle('active', state.yMode === 'shape');
@@ -614,8 +613,7 @@
     }
 
     const activeCount = state.selectedDsPids.size + Array.from(state.selectedBenchIds).filter((id) => {
-      const b = state.benchById.get(id);
-      return b && (state.mode === '24h' ? b.has_24h : b.has_100mi);
+      return isBenchVisibleInMode(state.benchById.get(id), state.mode);
     }).length;
     const countPill = document.getElementById('activeCountPill');
     if (countPill) countPill.textContent = String(activeCount);
@@ -624,11 +622,11 @@
     const chartTargetBadge = document.getElementById('chartTargetBadge');
     if (state.mode === '24h') {
       const tStr = state.target24hMi.toFixed(2).replace(/\.00$/, '.0');
-      if (topTarget) topTarget.textContent = `24h · ${tStr} mi`;
+      if (topTarget) topTarget.textContent = `${tStr} mi`;
       if (chartTargetBadge) chartTargetBadge.textContent = `Target: ${tStr} mi (${DSDataEngine.fmtPace(DSDataEngine.DAY_S / state.target24hMi)}/mi)`;
     } else {
       const tStr = DSDataEngine.fmtHMS(state.target100miS);
-      if (topTarget) topTarget.textContent = `100mi · ${tStr}`;
+      if (topTarget) topTarget.textContent = tStr;
       if (chartTargetBadge) chartTargetBadge.textContent = `Target: ${tStr} (${DSDataEngine.fmtPace(state.target100miS / 100.0)}/mi)`;
     }
 
@@ -1105,7 +1103,7 @@
   function renderActiveChipsAndKpis() {
     const activeEntries = getActiveRunnerEntries();
     const benchEntries = getSelectedBenchmarkEntries().filter((b) =>
-      state.mode === '24h' ? b.has_24h : b.has_100mi
+      isBenchVisibleInMode(b, state.mode)
     );
     const chipsBar = document.getElementById('activeChipsBar');
     const kpiStrip = document.getElementById('kpiStrip');
@@ -1139,7 +1137,11 @@
       benchEntries.forEach((b, idx) => {
         if (state.hudMode !== 'hidden' && cardIdsBench.has(b.id)) return;
         const color = DSCharts.REF_COLORS[idx % DSCharts.REF_COLORS.length];
-        const mark = state.mode === '24h' ? `${b.final_24h_mi} mi` : DSDataEngine.fmtHMS(b.t_100mi_s);
+        const mark = state.mode === '24h'
+          ? (b.has_24h && b.final_24h_mi != null
+              ? `${b.final_24h_mi} mi`
+              : `100mi · ${DSDataEngine.fmtHMS(b.t_100mi_s)}`)
+          : DSDataEngine.fmtHMS(b.t_100mi_s || DSDataEngine.interpolateTimeAtDist(DSDataEngine.normalizePoints(b, 400), DSDataEngine.TARGET_100MI_M));
         const chipLabel = b.short_label || `${b.name} '${String(b.year).slice(-2)}`;
         chips.push(
           `<span class="trace-chip">` +
@@ -2019,6 +2021,15 @@
       state.mode = '100mi';
       state.activePresetId = null;
       renderAll();
+    });
+    document.querySelectorAll('.top-mode-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        if (state.mode === btn.dataset.mode) return;
+        state.mode = btn.dataset.mode;
+        state.activePresetId = null;
+        renderAll();
+        showToast(`Mode → ${state.mode === '24h' ? '24-Hour' : '100-Mile'}`);
+      });
     });
     document.getElementById('yModeTarget').addEventListener('click', () => { state.yMode = 'target'; renderAll(); });
     document.getElementById('yModeAbs').addEventListener('click', () => { state.yMode = 'absolute'; renderAll(); });
