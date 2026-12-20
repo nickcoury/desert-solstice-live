@@ -333,6 +333,12 @@ body.cinema-mode:not(.topbar-peek) .topbar:not(:focus-within) {
 .btn-step:hover {
   border-color: var(--accent);
 }
+.btn-small:disabled,
+.ctx-btn:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+  border-color: var(--line);
+}
 .btn-accent {
   background: var(--accent);
   color: #061420;

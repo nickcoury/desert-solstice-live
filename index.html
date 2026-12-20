@@ -6,7 +6,7 @@
   <meta name="color-scheme" content="dark">
   <title>Desert Solstice Live — Broadcast Pacing Console</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Ccircle cx='32' cy='32' r='28' fill='%230b0f15' stroke='%232ec4b6' stroke-width='6'/%3E%3Cpath d='M16 42 L28 36 L38 24 L48 16' fill='none' stroke='%23fde047' stroke-width='5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
-  <link rel="stylesheet" href="css/style.css?v=11">
+  <link rel="stylesheet" href="css/style.css?v=12">
   <script src="lib/plotly.min.js"></script>
 </head>
 <body>
@@ -206,10 +206,11 @@
     </div>
 
     <div class="pop-section">
-      <div class="ctrl-label">X-Axis Horizon <span class="kbd-mini">Z</span></div>
-      <div class="ctx-grid-2">
-        <button type="button" class="ctx-btn" data-ctx-xwin="live">🔍 Live Window</button>
-        <button type="button" class="ctx-btn" data-ctx-xwin="full">↔ Full Race</button>
+      <div class="ctrl-label">View Window <span class="kbd-mini">Z</span></div>
+      <div class="ctx-grid-3">
+        <button type="button" class="ctx-btn" data-ctx-view="live">🔍 Live</button>
+        <button type="button" class="ctx-btn" data-ctx-view="100mi">↔ 100 mi</button>
+        <button type="button" class="ctx-btn" data-ctx-view="24h">↔ 24h</button>
       </div>
     </div>
 
@@ -329,7 +330,7 @@
                   <button type="button" id="yModeAbs" class="ymode-btn" data-ymode="absolute">Absolute</button>
                   <button type="button" id="yModeShape" class="ymode-btn" data-ymode="shape">Shape (0)</button>
                 </div>
-                <button type="button" class="btn-small xwin-toggle-btn" title="Toggle Live race window vs Full 24h / 100mi horizon (Z)">🔍 Live</button>
+                <button type="button" class="btn-small xwin-toggle-btn" title="Cycle view: Live → 100 mi → 24h (Z)">🔍 Live</button>
                 <button type="button" id="btnLineLabels" class="btn-small toggle-active desktop-only-tool" title="Toggle direct end-of-line callout labels (L)" aria-pressed="true">Labels</button>
                 <label class="inline-check desktop-only-tool" title="Toggle negative/even cohort pacing corridor (E)">
                   <input type="checkbox" id="chkCohortEnvelope">
@@ -356,7 +357,7 @@
                 </p>
               </div>
               <div class="chart-tools">
-                <button type="button" class="btn-small xwin-toggle-btn" title="Toggle Live race window vs Full 24h / 100mi horizon (Z)">🔍 Live</button>
+                <button type="button" class="btn-small xwin-toggle-btn" title="Cycle view: Live → 100 mi → 24h (Z)">🔍 Live</button>
                 <button type="button" class="btn-small btn-more quick-menu-trigger" aria-label="Open quick chart controls" aria-expanded="false" title="Quick Controls (or right-click chart)">⋯</button>
               </div>
             </div>
@@ -454,7 +455,7 @@
           <div class="sc-row"><kbd>M</kbd><span>Toggle 24-Hour / 100-Mile</span></div>
           <div class="sc-row"><kbd>Y</kbd><span>Cycle Vs Target / Abs / Shape</span></div>
           <div class="sc-row"><kbd>L</kbd><span>Toggle direct line labels</span></div>
-          <div class="sc-row"><kbd>Z</kbd><span>Toggle Live window / Full 24h</span></div>
+          <div class="sc-row"><kbd>Z</kbd><span>Cycle Live → 100 mi → 24h</span></div>
           <div class="sc-row"><kbd>K</kbd><span>Cycle HUD: Compact / Full / Off</span></div>
           <div class="sc-row"><kbd>E</kbd><span>Toggle Neg/Even Corridor</span></div>
           <div class="sc-row"><kbd>C</kbd> / <kbd>F</kbd><span>Cinema bar / OS Fullscreen</span></div>
@@ -496,9 +497,9 @@
 
   <div id="broadcastToast" class="broadcast-toast" role="status" aria-live="polite" hidden></div>
 
-  <script src="js/data-engine.js?v=11"></script>
-  <script src="js/live-client.js?v=11"></script>
-  <script src="js/charts.js?v=11"></script>
-  <script src="js/app.js?v=11"></script>
+  <script src="js/data-engine.js?v=12"></script>
+  <script src="js/live-client.js?v=12"></script>
+  <script src="js/charts.js?v=12"></script>
+  <script src="js/app.js?v=12"></script>
 </body>
 </html>

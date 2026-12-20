@@ -521,19 +521,24 @@
     else if (!opts.skipUrl) pushUrlState();
   }
 
-  function computeLiveHorizon(activeRunners) {
-    if (state.editionYear !== '2026' || state.scrubHours < 23.99 || !activeRunners || !activeRunners.length) {
-      return null;
-    }
+  function getLiveMaxProgress(activeRunners) {
     let maxLiveH = 0;
     let maxLiveMi = 0;
-    for (const item of activeRunners) {
+    for (const item of activeRunners || []) {
       const pts = item.points || [];
       if (!pts.length) continue;
       const last = pts[pts.length - 1];
       if (last.t / 3600 > maxLiveH) maxLiveH = last.t / 3600;
       if (last.d_mi > maxLiveMi) maxLiveMi = last.d_mi;
     }
+    return { maxLiveH, maxLiveMi };
+  }
+
+  function computeLiveHorizon(activeRunners) {
+    if (state.editionYear !== '2026' || state.scrubHours < 23.99 || !activeRunners || !activeRunners.length) {
+      return null;
+    }
+    const { maxLiveH, maxLiveMi } = getLiveMaxProgress(activeRunners);
     const rawMax = state.mode === '24h' ? maxLiveH : maxLiveMi;
     const fullLimit = state.mode === '24h' ? 21.5 : 88;
     const isInProgress = rawMax > 0 && rawMax < fullLimit;
@@ -547,31 +552,92 @@
     return Math.min(100, Math.max(10, Math.ceil((maxLiveMi * 1.25 + 1) / 5) * 5));
   }
 
+  function getViewCycleState(activeRunners, selectedBenchmarks) {
+    const active = activeRunners ?? getActiveRunnerEntries();
+    const benches = selectedBenchmarks ?? getSelectedBenchmarkEntries();
+    const has24h = benches.length === 0 || benches.some((b) => !!b.has_24h);
+    const has100mi = benches.length === 0 || benches.some((b) => isBenchVisibleInMode(b, '100mi'));
+
+    let liveMode = null;
+    if (state.editionYear === '2026' && state.scrubHours >= 23.99 && active.length > 0) {
+      const { maxLiveH, maxLiveMi } = getLiveMaxProgress(active);
+      if (has24h && maxLiveH > 0 && maxLiveH < 23.2) {
+        liveMode = '24h';
+      } else if (has100mi && maxLiveMi > 0 && maxLiveMi < 96) {
+        liveMode = '100mi';
+      }
+    }
+
+    const steps = [];
+    if (liveMode) steps.push('live');
+    if (has100mi) steps.push('100mi');
+    if (has24h) steps.push('24h');
+    if (!steps.length) steps.push(state.mode);
+
+    const curHorizon = computeLiveHorizon(active);
+    const currentStep = curHorizon != null ? 'live' : state.mode;
+    return { steps, currentStep, curHorizon, liveMode, has100mi, has24h };
+  }
+
   function syncXWinUI() {
-    const activeRunners = getActiveRunnerEntries();
-    const xHorizon = computeLiveHorizon(activeRunners);
-    const isLiveWin = xHorizon != null;
+    const { steps, currentStep, curHorizon, liveMode, has100mi, has24h } = getViewCycleState();
+    const stepLabels = { live: 'Live', '100mi': '100 mi', '24h': '24h' };
+    const cycleTitle = steps.length > 1
+      ? `Cycle view: ${steps.map((s) => stepLabels[s]).join(' → ')} (Z)`
+      : `Full ${stepLabels[steps[0]]} (only ${stepLabels[steps[0]]} refs loaded)`;
+    const isSingleLocked = steps.length === 1 && currentStep === steps[0];
+
     document.querySelectorAll('.xwin-toggle-btn').forEach((btn) => {
-      btn.classList.toggle('toggle-active', isLiveWin);
-      if (isLiveWin) {
-        btn.textContent = `🔍 Live (${state.mode === '24h' ? xHorizon + 'h' : xHorizon + ' mi'})`;
+      btn.classList.toggle('toggle-active', currentStep === 'live');
+      btn.disabled = isSingleLocked;
+      btn.title = cycleTitle;
+      if (currentStep === 'live') {
+        btn.textContent = `🔍 Live (${state.mode === '24h' ? curHorizon + 'h' : curHorizon + ' mi'})`;
+      } else if (currentStep === '100mi') {
+        btn.textContent = '↔ 100 mi';
       } else {
-        btn.textContent = state.mode === '24h' ? '↔ Full 24h' : '↔ Full 100m';
+        btn.textContent = '↔ 24h';
       }
     });
-    document.querySelectorAll('[data-ctx-xwin]').forEach((btn) => {
-      const target = btn.dataset.ctxXwin;
-      btn.classList.toggle('active', target === (isLiveWin ? 'live' : 'full'));
+    document.querySelectorAll('[data-ctx-view]').forEach((btn) => {
+      const target = btn.dataset.ctxView;
+      btn.classList.toggle('active', target === currentStep);
+      btn.disabled = (target === 'live' && !liveMode) || (target === '100mi' && !has100mi) || (target === '24h' && !has24h);
     });
   }
 
-  function toggleXWindow() {
-    const curHorizon = computeLiveHorizon(getActiveRunnerEntries());
-    state.xWindow = curHorizon != null ? 'full' : 'live';
+  function applyViewStep(step) {
+    const { liveMode } = getViewCycleState();
+    state.activePresetId = null;
+    if (step === 'live') {
+      if (liveMode) state.mode = liveMode;
+      state.xWindow = 'live';
+    } else if (step === '100mi') {
+      state.mode = '100mi';
+      state.xWindow = 'full';
+    } else if (step === '24h') {
+      state.mode = '24h';
+      state.xWindow = 'full';
+    }
     state.zoomResetSeq++;
     renderAll();
     const nextHorizon = computeLiveHorizon(getActiveRunnerEntries());
-    showToast(nextHorizon != null ? `Window → Live (${state.mode === '24h' ? nextHorizon + 'h' : nextHorizon + ' mi'})` : `Window → Full ${state.mode === '24h' ? '24h' : '100mi'}`);
+    if (step === 'live' && nextHorizon != null) {
+      showToast(`View → Live (${state.mode === '24h' ? nextHorizon + 'h' : nextHorizon + ' mi'})`);
+    } else if (step === '100mi') {
+      showToast('View → Full 100 mi');
+    } else {
+      showToast('View → Full 24h');
+    }
+  }
+
+  function toggleXWindow() {
+    const { steps, currentStep } = getViewCycleState();
+    if (!steps.length) return;
+    const idx = steps.indexOf(currentStep);
+    const nextStep = idx >= 0 ? steps[(idx + 1) % steps.length] : steps[0];
+    if (nextStep === currentStep) return;
+    applyViewStep(nextStep);
   }
 
   function syncControlsUI() {
@@ -1725,7 +1791,7 @@
       { title: 'Toggle Fullscreen', sub: 'Expand to full display', tag: 'Key F', run: () => toggleFullscreen() },
       { title: 'Cycle HUD Density', sub: 'Compact / Full / Off', tag: 'Key K', run: () => cycleHudMode() },
       { title: 'Toggle Direct Line Labels', sub: 'On-chart end-of-line callouts', tag: 'Key L', run: () => { state.showLineLabels = !state.showLineLabels; syncControlsUI(); renderActiveViz(); } },
-      { title: 'Toggle Live Window / Full Horizon', sub: 'Auto-zoom early live race vs full 24h / 100mi', tag: 'Key Z', run: () => toggleXWindow() },
+      { title: 'Cycle View: Live → 100 mi → 24h', sub: 'Steps through Live window, Full 100 mi, and Full 24h (when applicable)', tag: 'Key Z', run: () => toggleXWindow() },
       { title: 'Dock / Undock Left Sidebar', sub: 'Toggle pinned panel vs drawer', tag: 'Key D', run: () => toggleSidebarDocked() },
       { title: 'Simulate DS 2025 @ 14.5h', sub: 'Mid-race live replay preview', tag: 'Demo', run: () => runSim('2025') },
     ];
@@ -1964,13 +2030,11 @@
     ctxPop.querySelectorAll('[data-ctx-ymode]').forEach((btn) => {
       btn.addEventListener('click', () => { state.yMode = btn.dataset.ctxYmode; renderAll(); });
     });
-    ctxPop.querySelectorAll('[data-ctx-xwin]').forEach((btn) => {
+    ctxPop.querySelectorAll('[data-ctx-view]').forEach((btn) => {
       btn.addEventListener('click', () => {
-        state.xWindow = btn.dataset.ctxXwin;
-        state.zoomResetSeq++;
-        renderAll();
+        if (btn.disabled) return;
+        applyViewStep(btn.dataset.ctxView);
         closeAllPopovers();
-        showToast(state.xWindow === 'live' ? 'Window → Live' : `Window → Full ${state.mode === '24h' ? '24h' : '100mi'}`);
       });
     });
     document.querySelectorAll('.xwin-toggle-btn').forEach((btn) => {
